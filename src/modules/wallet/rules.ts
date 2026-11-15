@@ -16,8 +16,15 @@ export const balanceOf = (entries: ReadonlyArray<{ direction: WalletDirection; a
 /** How much more can be added before the wallet is full. */
 export const topUpRoom = (balancePaise: number): number => Math.max(0, WALLET_MAX_BALANCE_PAISE - balancePaise)
 
-/** Only an active prepaid customer can add money or pay with the wallet. Credit customers keep their monthly account. */
-export const walletEnabled = (customer: { customerType: string; status: string }): boolean => customer.customerType !== 'credit' && customer.status === 'active'
+/**
+ * The wallet as a whole is switched off unless WALLET_ENABLED=true: Google Play allows a stored-money wallet only from an
+ * organization developer account. While it is off nobody can add money or pay with it (a PhonePe top-up that still completes
+ * is refunded, not added); a balance already held can still be asked back. Read on each call, so tests can switch it on.
+ */
+export const walletSwitchedOn = (): boolean => process.env.WALLET_ENABLED === 'true'
+
+/** Only an active prepaid customer can add money or pay with the wallet, and only while it is switched on. Credit customers keep their monthly account. */
+export const walletEnabled = (customer: { customerType: string; status: string }): boolean => walletSwitchedOn() && customer.customerType !== 'credit' && customer.status === 'active'
 
 /**
  * One customer's wallet in plain numbers. Always true: balance = added − spent + returned − refunded − waiting + adjusted.

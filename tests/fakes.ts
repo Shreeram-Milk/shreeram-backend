@@ -105,6 +105,9 @@ import type { ActivityKind, AdminPaymentRow, OnlinePayment, OrderSnapshot, Payme
 import { createAdminPaymentRouter, createCustomerPaymentRouter, createPhonePeWebhookRouter } from '../src/modules/payments/routes.js'
 import { createPaymentService } from '../src/modules/payments/service.js'
 
+// The wallet is switched off in production for now (Play account type); the tests cover it switched on.
+process.env.WALLET_ENABLED = 'true'
+
 export const ADMIN_ORIGIN = 'http://localhost:3002'
 export const SECRET = 'test-secret-test-secret-test-secret-1234'
 export const PASSWORD = 'correct horse battery'

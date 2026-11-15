@@ -50,6 +50,19 @@ describe('adding money to the wallet', () => {
   })
 })
 
+describe('wallet switched off', () => {
+  it('refuses adding money and shows the wallet as off, but a balance can still be asked back', async () => {
+    const api = await createTestApi()
+    const { token } = await funded(api)
+    process.env.WALLET_ENABLED = 'false'
+    try {
+      expect((await wallet(api, token)).body.wallet).toMatchObject({ enabled: false, balancePaise: 50_000 })
+      expect((await topUp(api, token, 20_000, 'while-off')).body.error.code).toBe('WALLET_NOT_AVAILABLE')
+      expect((await askRefund(api, token, 'refund-while-off')).status).toBe(201)
+    } finally { process.env.WALLET_ENABLED = 'true' }
+  })
+})
+
 describe('paying for orders from the wallet', () => {
   it('takes the order total from the wallet and puts it back, once, when the order is cancelled', async () => {
     const api = await createTestApi()
