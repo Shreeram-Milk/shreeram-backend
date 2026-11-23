@@ -263,6 +263,8 @@ describe('the PhonePe webhook', () => {
     expect(api.orders.orders).toHaveLength(0)
     api.phonePe.set(merchantOrderId, { state: 'COMPLETED' })
     expect((await webhook(api, 'genuine-phonepe-hash', { ...completedEvent(merchantOrderId), event: 'checkout.order.completed.retry' })).status).toBe(200)
+    expect(api.orders.orders).toHaveLength(0)
+    expect((await webhook(api, 'genuine-phonepe-hash', completedEvent(merchantOrderId))).status).toBe(200)
     expect(api.orders.orders).toHaveLength(1)
   })
 

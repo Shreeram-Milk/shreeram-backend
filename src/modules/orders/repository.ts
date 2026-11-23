@@ -433,7 +433,7 @@ export function createOrderRepository(database: Database): OrderRepository {
           await client.query(
             `insert into prepaid_adjustments (customer_id, order_id, adjustment_type, status, amount_paise, reason, effective_date, dedupe_key, created_by)
              values ($1, $2, 'refund_pending', 'pending', $3, $4, (now() at time zone 'Asia/Kolkata')::date, $5, $6) on conflict (dedupe_key) do nothing`,
-            [order.customer_id, orderId, total, `Order ${String(order.order_number)} ${to}: refund the payment in PhonePe, then record it.`, `order-release:${orderId}`, adminId],
+            [order.customer_id, orderId, total, `Order ${String(order.order_number)} ${to}: review and approve the refund in the admin Money page.`, `order-release:${orderId}`, adminId],
           )
         }
       }
@@ -459,7 +459,7 @@ export function createOrderRepository(database: Database): OrderRepository {
         await client.query(
           `insert into prepaid_adjustments (customer_id, order_id, payment_id, adjustment_type, status, amount_paise, reason, effective_date, dedupe_key, created_by)
            values ($1, $2, $3, 'refund_pending', 'pending', $4, $5, (now() at time zone 'Asia/Kolkata')::date, $6, $7) on conflict (dedupe_key) do nothing`,
-          [order.customer_id, orderId, order.payment_id ?? null, total, `Order ${String(order.order_number)}: ${reason}. Refund it in PhonePe, then record it.`.slice(0, 300), `order-return:${orderId}`, adminId],
+          [order.customer_id, orderId, order.payment_id ?? null, total, `Order ${String(order.order_number)}: ${reason}. Review and approve the refund in the admin Money page.`.slice(0, 300), `order-return:${orderId}`, adminId],
         )
       } else {
         throw new AppError(409, 'NOTHING_TO_RETURN', 'This order has no payment to return.')

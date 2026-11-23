@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express'
+import { AppError } from '../../http/errors.js'
 import { validate } from '../../http/validate.js'
 import { requireAdmin, requireTrustedOrigin } from '../auth/middleware.js'
 import type { AuthService } from '../auth/service.js'
@@ -6,8 +7,8 @@ import type { Customer } from '../customer-auth/repository.js'
 import { requireCustomer } from '../customer-auth/routes.js'
 import type { CustomerAuthService } from '../customer-auth/service.js'
 import {
-  adminRefundListSchema, cancelRefundSchema, markRefundSentSchema, refundIdParamsSchema, refundRequestSchema, topUpSchema, walletAdjustmentSchema, walletCustomerListSchema, walletCustomerParamsSchema, walletPageSchema,
-  type AdminRefundListQuery, type CancelRefundInput, type MarkRefundSentInput, type RefundRequestInput, type TopUpInput, type WalletAdjustmentInput, type WalletCustomerListQuery, type WalletPageQuery,
+  adminRefundListSchema, cancelRefundSchema, refundIdParamsSchema, refundRequestSchema, topUpSchema, walletAdjustmentSchema, walletCustomerListSchema, walletCustomerParamsSchema, walletPageSchema,
+  type AdminRefundListQuery, type CancelRefundInput, type RefundRequestInput, type TopUpInput, type WalletAdjustmentInput, type WalletCustomerListQuery, type WalletPageQuery,
 } from './schema.js'
 import type { WalletService } from './service.js'
 
@@ -46,8 +47,8 @@ export function createAdminWalletRouter({ auth, wallet, allowedOrigins }: { auth
   router.get('/refund-requests/:id', validate('params', refundIdParamsSchema), async (request: Request, response: Response) => {
     response.json({ request: await wallet.getRefund(idOf(request)) })
   })
-  router.post('/refund-requests/:id/sent', validate('params', refundIdParamsSchema), validate('body', markRefundSentSchema), async (request: Request, response: Response) => {
-    response.json({ request: await wallet.markSent(idOf(request), request.body as MarkRefundSentInput, actorOf(request)) })
+  router.post('/refund-requests/:id/sent', (_request: Request, _response: Response) => {
+    throw new AppError(409, 'REFUND_VERIFICATION_REQUIRED', 'Use Review refund and verify your admin password to send a refund.')
   })
   router.post('/refund-requests/:id/cancel', validate('params', refundIdParamsSchema), validate('body', cancelRefundSchema), async (request: Request, response: Response) => {
     response.json({ request: await wallet.cancelRefund(idOf(request), request.body as CancelRefundInput, actorOf(request)) })

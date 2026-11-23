@@ -1,4 +1,7 @@
 import type { Express } from 'express'
+import { createRefundRepository } from './modules/refunds/repository.js'
+import { createRefundService } from './modules/refunds/service.js'
+import { createAdminRefundRouter } from './modules/refunds/routes.js'
 import type { Env } from './config/env.js'
 import type { Database } from './db/pool.js'
 import { createFcmSender } from './integrations/push/fcm.js'
@@ -147,7 +150,7 @@ function chooseStorage(env: Dependencies['env']): ObjectStorage {
  * PhonePe when its settings are present; otherwise the test gateway, which is development-only (the environment check already
  * refuses a production start without PhonePe settings, and this refuses it again).
  */
-function choosePaymentGateway(env: Dependencies['env']): PaymentGateway {
+function choosePaymentGateway(env: Dependencies['env']): PaymentGateway | ReturnType<typeof createPhonePeGateway> {
   if (env.PHONEPE_CLIENT_ID && env.PHONEPE_CLIENT_SECRET && env.PHONEPE_MERCHANT_ID) {
     return createPhonePeGateway({
       environment: env.PHONEPE_ENV, clientId: env.PHONEPE_CLIENT_ID, clientSecret: env.PHONEPE_CLIENT_SECRET, clientVersion: env.PHONEPE_CLIENT_VERSION, merchantId: env.PHONEPE_MERCHANT_ID,
@@ -166,6 +169,7 @@ const paymentLogger = {
 
 export type MountRoutes = ((app: Express) => void) & {
   reconcilePayments: () => Promise<{ checked: number; failures: number }>
+  reconcileRefunds: () => Promise<{ checked: number; failures: number }>
   /** The subscription delivery job: makes the coming days' orders for active subscriptions. */
   generateDeliveries: () => Promise<{ checked: number; failures: number }>
 }
@@ -196,9 +200,11 @@ export function createRoutes({ env, database, sender, customerSender, storage, p
   // Customer sign-in codes are emailed through the same SMTP settings as the admin login (printed in the backend window in development).
   const customerAuth = createCustomerAuthService({ repository: createCustomerAuthRepository(database), sender: customerSender ?? chooseCustomerSender(env), secret: env.AUTH_SECRET, ...(env.REVIEW_ACCOUNT_EMAIL && env.REVIEW_ACCOUNT_CODE ? { reviewAccount: { email: env.REVIEW_ACCOUNT_EMAIL, code: env.REVIEW_ACCOUNT_CODE } } : {}), ...(env.GOOGLE_WEB_CLIENT_ID ? { googleVerifier: createGoogleIdTokenVerifier(env.GOOGLE_WEB_CLIENT_ID) } : {}) })
   const orderRepository = createOrderRepository(database)
+  const paymentGateway = choosePaymentGateway(env)
+  const refunds = createRefundService({ repository: createRefundRepository(database), gateway: 'createRefund' in paymentGateway ? paymentGateway : null, secret: env.AUTH_SECRET, notifier, logger: paymentLogger })
   // The subscription service needs payments and payments call back into it, so the callback looks it up when it runs.
   const payments = createPaymentService({
-    repository: createPaymentRepository(database), gateway: choosePaymentGateway(env), orders: orderRepository, logger: paymentLogger,
+    repository: createPaymentRepository(database), gateway: paymentGateway, orders: orderRepository, logger: paymentLogger,
     onSubscriptionStarted: id => subscriptions.syncNow(id),
     onOrdersPlaced: (customerId, placed) => orders.announcePlaced(customerId, placed),
   })
@@ -222,7 +228,8 @@ export function createRoutes({ env, database, sender, customerSender, storage, p
   const mount = (app: Express) => {
     app.use('/admin/auth', createAuthRouter({ auth, allowedOrigins: env.CORS_ORIGINS, secureCookie }))
     app.use('/rider', createRiderRouter({ rider }))
-    app.use('/webhooks/phonepe', createPhonePeWebhookRouter({ payments }))
+    app.use('/webhooks/phonepe', createPhonePeWebhookRouter({ payments, refunds }))
+    app.use('/admin/refunds', createAdminRefundRouter({ auth, refunds, allowedOrigins: env.CORS_ORIGINS }))
     app.use('/customer/payments', createCustomerPaymentRouter({ auth: customerAuth, payments }))
     app.use('/admin/payments', createAdminPaymentRouter({ auth, payments, allowedOrigins: env.CORS_ORIGINS }))
     app.use('/customer', createCustomerAuthRouter({ auth: customerAuth }))
@@ -273,5 +280,5 @@ export function createRoutes({ env, database, sender, customerSender, storage, p
     app.use('/public/onboarding', createPublicOnboardingRouter({ onboarding }))
     app.use('/public/banners', createPublicBannerRouter({ banners }))
   }
-  return Object.assign(mount, { reconcilePayments: () => payments.reconcile(), generateDeliveries: () => subscriptions.generate() })
+  return Object.assign(mount, { reconcilePayments: () => payments.reconcile(), reconcileRefunds: () => refunds.reconcile(), generateDeliveries: () => subscriptions.generate() })
 }

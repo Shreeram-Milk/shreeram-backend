@@ -24,7 +24,7 @@ export type AppDependencies = {
  */
 export function createApp({ env, database, routes, logStream }: AppDependencies): Express {
   const app = express()
-  const logger = pino({ level: env.LOG_LEVEL }, logStream)
+  const logger = pino({ level: env.LOG_LEVEL, redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'] }, logStream)
 
   app.disable('x-powered-by')
   // Behind the AWS load balancer the real client address is in X-Forwarded-For. One hop is trusted, so rate limits

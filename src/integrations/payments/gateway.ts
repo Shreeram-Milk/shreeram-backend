@@ -27,6 +27,13 @@ export type GatewayStatus = {
 /** How a payment was made, for staff: PhonePe's mode and instrument, the bank, and the bank's own reference (UTR / BRN). */
 export type PaymentMethodDetails = { mode: string; instrument: string; bank: string; bankReference: string }
 
+export type GatewayRefund = { state: GatewayState; amountPaise: number; providerRefundId: string; errorCode: string }
+export interface RefundGateway {
+  createRefund(input: { merchantRefundId: string; originalMerchantOrderId: string; amountPaise: number }): Promise<GatewayRefund>
+  fetchRefundStatus(merchantRefundId: string): Promise<GatewayRefund>
+  verifyWebhook(authorization: string | undefined): boolean
+}
+
 /** What the phone's PhonePe SDK is started with. 'TEST' means: no SDK, the test gateway confirms at once. */
 export type SdkSettings = { environment: 'SANDBOX' | 'PRODUCTION' | 'TEST'; merchantId: string }
 

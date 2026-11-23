@@ -369,7 +369,7 @@ export function createSubscriptionRepository(database: Database): SubscriptionRe
       if (amountPaise <= 0) return
       await database.query(
         `insert into prepaid_adjustments (customer_id, subscription_id, payment_id, adjustment_type, status, amount_paise, reason, effective_date, dedupe_key, created_by)
-         select s.customer_id, s.id, s.payment_id, 'refund_pending', 'pending', $2, 'Subscription ' || s.subscription_number || ' cancelled with deliveries unused. Refund it in PhonePe, then record it.',
+         select s.customer_id, s.id, s.payment_id, 'refund_pending', 'pending', $2, 'Subscription ' || s.subscription_number || ' cancelled with deliveries unused. Review and approve the refund in the admin Money page.',
                 (now() at time zone 'Asia/Kolkata')::date, 'subscription-cancel:' || s.id::text, $3
          from subscriptions s where s.id = $1 on conflict (dedupe_key) do nothing`,
         [subscriptionId, amountPaise, adminId],

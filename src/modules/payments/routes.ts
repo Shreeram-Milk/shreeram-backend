@@ -9,6 +9,7 @@ import { requireCustomer } from '../customer-auth/routes.js'
 import type { CustomerAuthService } from '../customer-auth/service.js'
 import { adminPaymentListQuerySchema, merchantOrderParamsSchema, paymentIdParamsSchema, webhookSchema, type AdminPaymentListQuery } from './schema.js'
 import type { PaymentService } from './service.js'
+import type { RefundService } from '../refunds/service.js'
 
 /** `/customer/payments`: the payer asks how their payment stands (after PhonePe's screen closes). Never cached. */
 export function createCustomerPaymentRouter({ auth, payments }: { auth: CustomerAuthService; payments: PaymentService }): Router {
@@ -42,11 +43,15 @@ export function createAdminPaymentRouter({ auth, payments, allowedOrigins }: { a
  * `/webhooks/phonepe`: PhonePe's server tells us a payment finished. No session (PhonePe has none); the Authorization header is
  * checked instead, and the body is only used to find the payment. Answers quickly: PhonePe expects a reply within 3 to 5 seconds.
  */
-export function createPhonePeWebhookRouter({ payments }: { payments: PaymentService }): Router {
+export function createPhonePeWebhookRouter({ payments, refunds }: { payments: PaymentService; refunds?: RefundService }): Router {
   const router = Router()
   router.post('/', validate('body', webhookSchema), async (request: Request, response: Response) => {
     try {
-      await payments.webhook(request.get('authorization'), request.body)
+      const body = request.body as { event: string; payload: Record<string, unknown> }
+      if (body.event === 'pg.refund.completed' || body.event === 'pg.refund.failed') {
+        if (!refunds) throw new AppError(503, 'REFUNDS_NOT_CONFIGURED', 'Refund updates are not configured.')
+        await refunds.webhook(request.get('authorization'), body)
+      } else await payments.webhook(request.get('authorization'), request.body)
     } catch (error) {
       // PhonePe unreachable while confirming: answer with an error so PhonePe sends the webhook again (the background check is a second net).
       if (error instanceof PaymentGatewayError) throw new AppError(503, 'PAYMENT_PROVIDER_UNAVAILABLE', 'Try again later.')

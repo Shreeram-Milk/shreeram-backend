@@ -16,7 +16,7 @@ export type RefundPart = { paymentId: string; merchantOrderId: string; amountPai
 export type RefundRequest = {
   id: string; customerId: string; amountPaise: number; status: RefundStatus; customerNote: string; providerReference: string; staffNote: string
   requestedAt: string; handledAt: string | null
-  /** When the money reached the customer's bank. Filled by the PhonePe refund webhook once live keys are on; null until then. */
+  /** When PhonePe's status API confirmed completion. Bank posting times can vary. */
   completedAt: string | null
   parts: RefundPart[]
 }
@@ -281,6 +281,8 @@ export function createWalletRepository(database: Database): WalletRepository {
       if (!rows[0]) return null
       const request = toRefund(rows[0])
       if (request.status !== 'requested') throw notWaiting()
+      const { rows: batches } = await client.query('select id from refund_batches where source_kind = $1 and source_id = $2', ['wallet', id])
+      if (batches[0]) throw new AppError(409, 'REFUND_ALREADY_STARTED', 'This refund has been submitted to PhonePe. Check its status instead of cancelling it.')
       const { rows: updated } = await client.query<Row>(
         `update wallet_refund_requests r set status = 'cancelled', staff_note = $2, handled_by = $3, handled_at = $4 where r.id = $1 returning ${REFUND_COLUMNS}`,
         [id, note, adminId, now],

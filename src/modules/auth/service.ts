@@ -53,6 +53,18 @@ export function createAuthService({ repository, sender, audit, secret, now = () 
   return {
     confirmCode,
 
+    /** Consequential actions require the signed-in admin's password again; existing account lockout still applies. */
+    async verifyActionPassword(signedIn: SignedInAdmin, password: string, context: RequestContext): Promise<void> {
+      const admin = await repository.findAdminByEmail(signedIn.email)
+      if (!admin || admin.id !== signedIn.id || admin.status !== 'active') throw invalidCredentials()
+      if (admin.lockedUntil && admin.lockedUntil > now()) throw new AppError(429, 'ACCOUNT_LOCKED', 'Too many wrong attempts. Please try again later.')
+      if (!(await verifyPassword(password, admin.passwordHash))) {
+        await repository.recordFailedLogin(admin.id, LOCK_AFTER_FAILURES, new Date(now().getTime() + minutes(LOCK_MINUTES)))
+        await audit({ adminId: admin.id, action: 'refund_verification_failed', ip: context.ip })
+        throw new AppError(403, 'REFUND_PASSWORD_INVALID', 'The admin password is not correct.')
+      }
+    },
+
     /** Step 1: check the password, then send a code. Returns nothing; the code arrives out of band. */
     async startLogin(email: string, password: string, context: RequestContext): Promise<void> {
       const admin = await repository.findAdminByEmail(email)

@@ -92,6 +92,26 @@ describe('creating a payment', () => {
   })
 })
 
+describe('PhonePe refunds', () => {
+  it('sends the original merchant order, a unique refund ID, integer paise and the production authorization', async () => {
+    const phonePe = fakePhonePe(tokenAnswer(), json(200, { refundId: 'OMR1', amount: 1234, state: 'PENDING' }), json(200, { refundId: 'OMR1', amount: 1234, state: 'COMPLETED' }))
+    const gateway = createPhonePeGateway({ ...SETTINGS, environment: 'production' }, { fetch: phonePe.fetch, now: () => NOW })
+    expect(await gateway.createRefund({ merchantRefundId: 'SRMR1', originalMerchantOrderId: 'SRM1', amountPaise: 1234 })).toMatchObject({ state: 'PENDING', amountPaise: 1234 })
+    expect(await gateway.fetchRefundStatus('SRMR1')).toMatchObject({ state: 'COMPLETED', providerRefundId: 'OMR1' })
+    expect(phonePe.calls[1]?.url).toBe('https://api.phonepe.com/apis/pg/payments/v2/refund')
+    expect(phonePe.calls[1]?.headers.Authorization).toBe('O-Bearer tok-1')
+    expect(JSON.parse(phonePe.calls[1]?.body ?? '{}')).toEqual({ merchantRefundId: 'SRMR1', originalMerchantOrderId: 'SRM1', amount: 1234 })
+    expect(phonePe.calls[2]?.url).toBe('https://api.phonepe.com/apis/pg/payments/v2/refund/SRMR1/status')
+  })
+
+  it('does not turn a malformed, unknown or rejected refund into success', async () => {
+    for (const body of [{ state: 'COMPLETED', amount: 1234 }, { refundId: 'OMR1', amount: 1.5, state: 'COMPLETED' }, { refundId: 'OMR1', amount: 1234, state: 'OTHER' }]) {
+      const phonePe = fakePhonePe(tokenAnswer(), json(200, body))
+      await expect(createPhonePeGateway(SETTINGS, { fetch: phonePe.fetch, now: () => NOW }).fetchRefundStatus('r1')).rejects.toThrow(PaymentGatewayError)
+    }
+  })
+})
+
 describe('reading PhonePe\'s order status', () => {
   it('reads a completed payment, taking the transaction id of the attempt that paid', () => {
     expect(parseOrderStatus({ orderId: 'OMO1', state: 'COMPLETED', amount: 7000, paymentDetails: [{ transactionId: 'T-failed', state: 'FAILED' }, { transactionId: 'T-paid', state: 'COMPLETED', amount: 7000 }], newField: true }))

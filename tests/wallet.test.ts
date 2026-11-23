@@ -109,7 +109,7 @@ describe('paying for orders from the wallet', () => {
 })
 
 describe('refunds', () => {
-  it('sets the whole balance aside, allows one open request, and staff mark it sent with the PhonePe reference', async () => {
+  it('sets the whole balance aside and refuses the old unverified mark-sent endpoint', async () => {
     const api = await createTestApi()
     const { token } = await funded(api)
     const asked = await askRefund(api, token, 'refund-key-1')
@@ -128,12 +128,10 @@ describe('refunds', () => {
     expect(detail.body.request.suggested).toEqual([{ paymentId, amountPaise: 50_000 }])
     expect(detail.body.request.totals).toMatchObject({ addedPaise: 50_000, waitingPaise: 50_000, balancePaise: 0 })
     const url = `/admin/wallet/refund-requests/${asked.body.request.id}/sent`
-    expect((await adminSend(api, cookie, 'post', url, { parts: [{ paymentId, amountPaise: 50_000, providerReference: '' }] })).status).toBe(400)
-    expect((await adminSend(api, cookie, 'post', url, { parts: [{ paymentId, amountPaise: 40_000, providerReference: 'PPRF123' }] })).body.error.code).toBe('REFUND_PARTS_MISMATCH')
-    const sent = await adminSend(api, cookie, 'post', url, { parts: [{ paymentId, amountPaise: 50_000, providerReference: 'PPRF123' }] })
-    expect(sent.body.request).toMatchObject({ status: 'sent', providerReference: 'PPRF123', parts: [expect.objectContaining({ paymentId, amountPaise: 50_000, providerReference: 'PPRF123' })] })
-    expect((await adminSend(api, cookie, 'post', `/admin/wallet/refund-requests/${asked.body.request.id}/cancel`, { note: 'Too late' })).body.error.code).toBe('REFUND_NOT_OPEN')
-    expect((await wallet(api, token)).body.wallet).toMatchObject({ balancePaise: 0, openRefund: null })
+    const blocked = await adminSend(api, cookie, 'post', url, { parts: [{ paymentId, amountPaise: 50_000, providerReference: 'PPRF123' }] })
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error.code).toBe('REFUND_VERIFICATION_REQUIRED')
+    expect((await wallet(api, token)).body.wallet).toMatchObject({ balancePaise: 0, openRefund: { status: 'requested' } })
   })
 
   it('puts the money back in the wallet when staff cancel a request', async () => {
@@ -161,11 +159,9 @@ describe('refunds', () => {
     expect(detail.suggested.map((part: { amountPaise: number }) => part.amountPaise)).toEqual([50_000, 43_000])
     expect(detail.untrackedPaise).toBe(0)
     const [newest, oldest] = detail.topUps as Array<{ paymentId: string }>
-    const url = `/admin/wallet/refund-requests/${askedFirst.id}/sent`
-    expect((await adminSend(api, cookie, 'post', url, { parts: [{ paymentId: newest?.paymentId, amountPaise: 93_000, providerReference: 'R1' }] })).body.error.code).toBe('REFUND_TOO_LARGE')
-    expect((await adminSend(api, cookie, 'post', url, { parts: [{ paymentId: newest?.paymentId, amountPaise: 50_000, providerReference: 'R1' }, { paymentId: newest?.paymentId, amountPaise: 43_000, providerReference: 'R2' }] })).status).toBe(400)
-    const sent = await adminSend(api, cookie, 'post', url, { parts: [{ paymentId: newest?.paymentId, amountPaise: 50_000, providerReference: 'R1' }, { paymentId: oldest?.paymentId, amountPaise: 43_000, providerReference: 'R2' }], note: 'Done' })
-    expect(sent.body.request).toMatchObject({ status: 'sent', providerReference: 'R1, R2' })
+    // Historical records still render correctly. This uses a fake repository, never the blocked HTTP endpoint.
+    const sent = await api.walletService.markSent(askedFirst.id, { parts: [{ paymentId: newest!.paymentId, amountPaise: 50_000, providerReference: 'R1' }, { paymentId: oldest!.paymentId, amountPaise: 43_000, providerReference: 'R2' }], note: 'Historical record' }, { adminId: api.admin!.id, ip: null })
+    expect(sent).toMatchObject({ status: 'sent', providerReference: 'R1, R2' })
 
     const record = (await adminGet(api, cookie, `/admin/wallet/customers/${customerId}`)).body.record
     expect(record.totals).toEqual({ addedPaise: 100_000, spentPaise: 7000, returnedPaise: 0, refundedPaise: 93_000, waitingPaise: 0, adjustedPaise: 0, balancePaise: 0 })

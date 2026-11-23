@@ -19,6 +19,10 @@ const stopPaymentCheck = routes
   ? startRecurringJob({ name: 'Payment background check', run: routes.reconcilePayments, firstRunMs: 20_000, intervalMs: 60_000, timeoutMs: 45_000, log: logJob })
   : undefined
 
+const stopRefundCheck = routes
+  ? startRecurringJob({ name: 'Refund background check', run: routes.reconcileRefunds, firstRunMs: 25_000, intervalMs: 60_000, timeoutMs: 45_000, log: logJob })
+  : undefined
+
 /**
  * The subscription delivery job: every few minutes, make the orders for the coming days of every active subscription, so
  * production planning, the Deliveries page and tracking see them. Safe to repeat: a delivery that already has its order is left alone.
@@ -41,6 +45,7 @@ server.keepAliveTimeout = 65_000
 function shutdown(signal: string, exitCode = 0) {
   console.log(`${signal} received, shutting down`)
   stopPaymentCheck?.()
+  stopRefundCheck?.()
   stopDeliveryJob?.()
   server.close(() => { void (pool?.end() ?? Promise.resolve()).finally(() => process.exit(exitCode)) })
   setTimeout(() => process.exit(1), 10_000).unref()

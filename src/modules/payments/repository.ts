@@ -156,13 +156,13 @@ async function settleOrder(client: PoolClient, payment: Row, now: Date): Promise
   const snapshot = orderSnapshotOf(payment.checkout_snapshot)
   const amount = Number(payment.amount_paise)
   if (!snapshot) {
-    await refundDue(client, payment, amount, 'Paid online, but the order details were unreadable. Refund the payment in PhonePe, then record it.', 'SNAPSHOT_INVALID', true)
+    await refundDue(client, payment, amount, 'Paid online, but the order details were unreadable. Review and approve the refund in the admin Money page.', 'SNAPSHOT_INVALID', true)
     return
   }
   // The window may have closed while the customer was paying. A closed window is already counted as final in the production plan,
   // so the order is not added to it: the money goes back instead. Paying that began in time is honoured for a short grace period.
   if (orderWindowClosed(snapshot.orders, payment.created_at instanceof Date ? payment.created_at : now, now)) {
-    await refundDue(client, payment, amount, 'Paid online after the order-by time had passed, so the order was not placed. Refund the payment in PhonePe, then record it.', 'ORDER_WINDOW_CLOSED', true)
+    await refundDue(client, payment, amount, 'Paid online after the order-by time had passed, so the order was not placed. Review and approve the refund in the admin Money page.', 'ORDER_WINDOW_CLOSED', true)
     return
   }
   // A savepoint, so a refused order (account blocked, credit limit in a mixed cart) can be undone on its own while the
@@ -176,7 +176,7 @@ async function settleOrder(client: PoolClient, payment: Row, now: Date): Promise
   } catch (error) {
     if (!(error instanceof AppError)) throw error
     await client.query('rollback to savepoint fulfil_order')
-    await refundDue(client, payment, amount, `Paid online, but the order could not be placed (${error.code}). Refund the payment in PhonePe, then record it.`, error.code, true)
+    await refundDue(client, payment, amount, `Paid online, but the order could not be placed (${error.code}). Review and approve the refund in the admin Money page.`, error.code, true)
   }
 }
 
@@ -184,7 +184,7 @@ async function settleSubscription(client: PoolClient, payment: Row): Promise<voi
   const snapshot = payment.checkout_snapshot as Partial<SubscriptionSnapshot> | null
   const amount = Number(payment.amount_paise)
   if (snapshot?.kind !== 'subscription' || snapshot.version !== 1 || !snapshot.draft || !Array.isArray(snapshot.draft.lines)) {
-    await refundDue(client, payment, amount, 'Paid online, but the subscription details were unreadable. Refund the payment in PhonePe, then record it.', 'SNAPSHOT_INVALID', true)
+    await refundDue(client, payment, amount, 'Paid online, but the subscription details were unreadable. Review and approve the refund in the admin Money page.', 'SNAPSHOT_INVALID', true)
     return
   }
   await client.query('savepoint fulfil_subscription')
@@ -198,7 +198,7 @@ async function settleSubscription(client: PoolClient, payment: Row): Promise<voi
     const code = error instanceof AppError ? error.code : typeof error === 'object' && error !== null && 'code' in error ? `DB_${String((error as { code: unknown }).code)}` : null
     if (!code) throw error
     await client.query('rollback to savepoint fulfil_subscription')
-    await refundDue(client, payment, amount, `Paid online, but the subscription could not be started (${code}). Refund the payment in PhonePe, then record it.`, code, true)
+    await refundDue(client, payment, amount, `Paid online, but the subscription could not be started (${code}). Review and approve the refund in the admin Money page.`, code, true)
   }
 }
 
@@ -220,7 +220,7 @@ async function settleRequest(client: PoolClient, payment: Row, now: Date): Promi
     await client.query("update payment_requests set status = 'paid', payment_id = $2, closed_at = $3 where id = $1 and status = 'open'", [payment.payment_request_id, payment.id, now])
   }
   const excess = amount - credited
-  if (excess > 0) await refundDue(client, payment, excess, 'Paid online more than was owed. Refund the difference in PhonePe, then record it.', 'MORE_THAN_OWED', credited === 0)
+  if (excess > 0) await refundDue(client, payment, excess, 'Paid online more than was owed. Review and approve the difference in the admin Money page.', 'MORE_THAN_OWED', credited === 0)
   if (credited > 0) {
     await client.query("update payments set fulfilment = 'fulfilled', updated_at = now() where id = $1", [payment.id])
     await activity(client, String(payment.id), 'fulfilled', { creditedPaise: credited })
@@ -237,7 +237,7 @@ async function settleWalletTopUp(client: PoolClient, payment: Row): Promise<void
   const { rows } = await client.query<Row>('select status, customer_type from customers where id = $1 for update', [payment.customer_id])
   const customer = rows[0]
   if (!customer || !walletEnabled({ customerType: String(customer.customer_type), status: String(customer.status) })) {
-    await refundDue(client, payment, amount, 'Paid online to add to the wallet, but this account cannot use a wallet. Refund the payment in PhonePe, then record it.', 'WALLET_NOT_AVAILABLE', true)
+    await refundDue(client, payment, amount, 'Paid online to add to the wallet, but this account cannot use a wallet. Review and approve the refund in the admin Money page.', 'WALLET_NOT_AVAILABLE', true)
     return
   }
   const credited = Math.min(amount, topUpRoom(await walletBalance(client, String(payment.customer_id))))
@@ -245,7 +245,7 @@ async function settleWalletTopUp(client: PoolClient, payment: Row): Promise<void
     await addWalletEntry(client, { customerId: String(payment.customer_id), type: 'top_up', direction: 'credit', amountPaise: credited, paymentId: String(payment.id), description: 'Added with PhonePe' })
   }
   const excess = amount - credited
-  if (excess > 0) await refundDue(client, payment, excess, 'Paid online more than the wallet can hold. Refund the difference in PhonePe, then record it.', 'WALLET_LIMIT', credited === 0)
+  if (excess > 0) await refundDue(client, payment, excess, 'Paid online more than the wallet can hold. Review and approve the difference in the admin Money page.', 'WALLET_LIMIT', credited === 0)
   if (credited > 0) {
     await client.query("update payments set fulfilment = 'fulfilled', updated_at = now() where id = $1", [payment.id])
     await activity(client, String(payment.id), 'fulfilled', { walletCreditedPaise: credited })

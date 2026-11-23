@@ -171,6 +171,7 @@ export function createPaymentService({ repository, gateway, orders, onSubscripti
      */
     async webhook(authorization: string | undefined, body: PhonePeWebhook): Promise<void> {
       if (!gateway.verifyWebhook(authorization)) throw new AppError(401, 'WEBHOOK_UNAUTHORISED', 'Not authorised.')
+      if (body.event !== 'checkout.order.completed' && body.event !== 'checkout.order.failed') return
       const merchantOrderId = body.payload.merchantOrderId
       const payment = merchantOrderId ? await repository.findByMerchantOrderId(merchantOrderId) : null
       const eventId = `${body.event}:${body.payload.orderId || merchantOrderId}:${body.payload.state}`
@@ -184,7 +185,8 @@ export function createPaymentService({ repository, gateway, orders, onSubscripti
       await repository.addActivity(payment.id, 'webhook_received', { event: body.event, state: body.payload.state })
       const status = await gateway.fetchStatus(payment.merchantOrderId)
       await apply(payment, status, 'webhook')
-      await repository.markWebhookProcessed(event.id)
+      // A callback can arrive before the status API catches up. A repeated callback must still be allowed to recheck it.
+      if (status.state !== 'PENDING') await repository.markWebhookProcessed(event.id)
     },
 
     /**

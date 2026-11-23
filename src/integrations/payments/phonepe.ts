@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { PaymentGatewayError, type GatewayCheckout, type GatewayState, type GatewayStatus, type PaymentGateway, type PaymentMethodDetails } from './gateway.js'
+import { PaymentGatewayError, type GatewayCheckout, type GatewayState, type GatewayStatus, type PaymentGateway, type PaymentMethodDetails, type RefundGateway, type GatewayRefund } from './gateway.js'
 
 export type PhonePeSettings = {
   environment: 'sandbox' | 'production'
@@ -86,7 +86,7 @@ const sameText = (a: string, b: string): boolean => {
  * expires; concurrent requests wait for the same renewal instead of each asking PhonePe for a token. Secrets never appear in
  * errors or logs.
  */
-export function createPhonePeGateway(settings: PhonePeSettings, dependencies: { fetch?: Fetch; now?: () => number } = {}): PaymentGateway {
+export function createPhonePeGateway(settings: PhonePeSettings, dependencies: { fetch?: Fetch; now?: () => number } = {}): PaymentGateway & RefundGateway {
   const doFetch = dependencies.fetch ?? fetch
   const now = dependencies.now ?? Date.now
   const hosts = HOSTS[settings.environment]
@@ -142,8 +142,31 @@ export function createPhonePeGateway(settings: PhonePeSettings, dependencies: { 
 
   const expected = settings.webhook ? webhookHashes(settings.webhook.username, settings.webhook.password) : null
 
+  function refundAnswer(status: number, body: unknown): GatewayRefund {
+    const answer = record(body)
+    const amountPaise = whole(answer?.amount)
+    const state = text(answer?.state)
+    const providerRefundId = text(answer?.refundId)
+    if (status !== 200 || amountPaise === null || amountPaise <= 0 || !providerRefundId || !(STATES as readonly string[]).includes(state)) {
+      throw failure('refund check', status, body)
+    }
+    return { state: state as GatewayState, amountPaise, providerRefundId, errorCode: text(answer?.errorCode).slice(0, 100) }
+  }
+
   return {
     sdk: { environment: settings.environment === 'production' ? 'PRODUCTION' : 'SANDBOX', merchantId: settings.merchantId },
+
+    async createRefund({ merchantRefundId, originalMerchantOrderId, amountPaise }) {
+      const { status, body } = await authorised('/payments/v2/refund', {
+        method: 'POST', body: JSON.stringify({ merchantRefundId, originalMerchantOrderId, amount: amountPaise }),
+      })
+      return refundAnswer(status, body)
+    },
+
+    async fetchRefundStatus(merchantRefundId) {
+      const { status, body } = await authorised(`/payments/v2/refund/${encodeURIComponent(merchantRefundId)}/status`, { method: 'GET' })
+      return refundAnswer(status, body)
+    },
 
     async createCheckout({ merchantOrderId, amountPaise, expireAfterSeconds }): Promise<GatewayCheckout> {
       const { status, body } = await authorised('/checkout/v2/sdk/order', {
