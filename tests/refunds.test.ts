@@ -3,7 +3,7 @@ import { createRefundService } from '../src/modules/refunds/service.js'
 import { fingerprint, type RefundAttempt, type RefundBatch, type RefundPlan } from '../src/modules/refunds/types.js'
 import type { RefundRepository } from '../src/modules/refunds/repository.js'
 import { noopNotifier } from '../src/modules/notifications/notifier.js'
-import type { GatewayRefund, RefundGateway } from '../src/integrations/payments/gateway.js'
+import { PaymentGatewayError, type GatewayRefund, type RefundGateway } from '../src/integrations/payments/gateway.js'
 import { AppError } from '../src/http/errors.js'
 
 const source = { kind: 'adjustment' as const, id: '7f8a0949-7375-4c59-b35d-bdc7aaa871f3' }
@@ -112,6 +112,26 @@ describe('admin refunds', () => {
     expect(f.gateway.createRefund).toHaveBeenCalledTimes(1)
     expect(f.gateway.fetchRefundStatus).toHaveBeenCalledWith('SRMRunique1')
     expect((await f.repository.batch(source))?.status).toBe('completed')
+  })
+
+  it('does not resubmit or announce completion when PhonePe keeps rejecting refund authorization', async () => {
+    const f = setup()
+    vi.mocked(f.gateway.createRefund).mockRejectedValue(new PaymentGatewayError('PhonePe refund submission failed (HTTP 401, AUTHORIZATION_FAILED).', 401))
+    vi.mocked(f.gateway.fetchRefundStatus).mockRejectedValue(new PaymentGatewayError('PhonePe refund status check failed (HTTP 401, AUTHORIZATION_FAILED).', 401))
+    const { reviewToken } = await f.service.review(source, actor)
+    const first = await f.service.confirm(source, reviewToken!, actor)
+    expect(first.attempts[0]?.status).toBe('unknown')
+    await f.service.check(source)
+    const restarted = createRefundService({ repository: f.repository, gateway: f.gateway, secret: 'server-secret', notifier: noopNotifier })
+    await restarted.reconcile()
+    const unresolved = await f.repository.batch(source)
+    expect(unresolved?.status).toBe('processing')
+    expect(unresolved?.attempts[0]?.status).toBe('unknown')
+    expect(f.gateway.createRefund).toHaveBeenCalledTimes(1)
+    expect(f.gateway.fetchRefundStatus).toHaveBeenCalledTimes(2)
+    expect(f.repository.save).not.toHaveBeenCalled()
+    expect(f.repository.defer).toHaveBeenCalledTimes(3)
+    expect(f.notifications.size).toBe(0)
   })
 
   it('a forged webhook cannot query or update any refund; an authenticated body is still verified with PhonePe', async () => {

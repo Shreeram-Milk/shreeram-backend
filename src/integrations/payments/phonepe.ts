@@ -142,13 +142,13 @@ export function createPhonePeGateway(settings: PhonePeSettings, dependencies: { 
 
   const expected = settings.webhook ? webhookHashes(settings.webhook.username, settings.webhook.password) : null
 
-  function refundAnswer(status: number, body: unknown): GatewayRefund {
+  function refundAnswer(status: number, body: unknown, operation: 'refund submission' | 'refund status check'): GatewayRefund {
     const answer = record(body)
     const amountPaise = whole(answer?.amount)
     const state = text(answer?.state)
     const providerRefundId = text(answer?.refundId)
     if (status !== 200 || amountPaise === null || amountPaise <= 0 || !providerRefundId || !(STATES as readonly string[]).includes(state)) {
-      throw failure('refund check', status, body)
+      throw failure(operation, status, body)
     }
     return { state: state as GatewayState, amountPaise, providerRefundId, errorCode: text(answer?.errorCode).slice(0, 100) }
   }
@@ -160,12 +160,12 @@ export function createPhonePeGateway(settings: PhonePeSettings, dependencies: { 
       const { status, body } = await authorised('/payments/v2/refund', {
         method: 'POST', body: JSON.stringify({ merchantRefundId, originalMerchantOrderId, amount: amountPaise }),
       })
-      return refundAnswer(status, body)
+      return refundAnswer(status, body, 'refund submission')
     },
 
     async fetchRefundStatus(merchantRefundId) {
       const { status, body } = await authorised(`/payments/v2/refund/${encodeURIComponent(merchantRefundId)}/status`, { method: 'GET' })
-      return refundAnswer(status, body)
+      return refundAnswer(status, body, 'refund status check')
     },
 
     async createCheckout({ merchantOrderId, amountPaise, expireAfterSeconds }): Promise<GatewayCheckout> {

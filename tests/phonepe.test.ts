@@ -93,6 +93,41 @@ describe('creating a payment', () => {
 })
 
 describe('PhonePe refunds', () => {
+  it('reports refund-only authorization failures after refreshing once, even when the payment lookup succeeds', async () => {
+    const phonePe = fakePhonePe(
+      tokenAnswer('tok-1'), json(200, { state: 'COMPLETED', amount: 100 }),
+      json(401, { code: 'AUTHORIZATION_FAILED' }), tokenAnswer('tok-2'),
+      json(401, { code: 'AUTHORIZATION_FAILED' }),
+    )
+    const gateway = createPhonePeGateway({ ...SETTINGS, environment: 'production' }, { fetch: phonePe.fetch, now: () => NOW })
+    expect((await gateway.fetchStatus('SRMoriginal')).state).toBe('COMPLETED')
+    await expect(gateway.fetchRefundStatus('SRMR1')).rejects.toMatchObject({
+      status: 401, message: 'PhonePe refund status check failed (HTTP 401, AUTHORIZATION_FAILED).',
+    })
+    const checks = phonePe.calls.filter(call => call.url.includes('/refund/'))
+    expect(checks.map(call => [call.method, call.headers.Authorization])).toEqual([['GET', 'O-Bearer tok-1'], ['GET', 'O-Bearer tok-2']])
+    expect(phonePe.calls.filter(call => call.url.endsWith('/oauth/token'))).toHaveLength(2)
+  })
+
+  it('keeps the same refund ID and amount when a submission receives 401 and refreshes only once', async () => {
+    const phonePe = fakePhonePe(
+      tokenAnswer('tok-1'), json(401, { code: 'AUTHORIZATION_FAILED' }),
+      tokenAnswer('tok-2'), json(401, { code: 'AUTHORIZATION_FAILED' }),
+    )
+    const gateway = createPhonePeGateway({ ...SETTINGS, environment: 'production' }, { fetch: phonePe.fetch, now: () => NOW })
+    await expect(gateway.createRefund({ merchantRefundId: 'SRMR1', originalMerchantOrderId: 'SRMoriginal', amountPaise: 100 })).rejects.toMatchObject({
+      status: 401, message: 'PhonePe refund submission failed (HTTP 401, AUTHORIZATION_FAILED).',
+    })
+    const submissions = phonePe.calls.filter(call => call.url.endsWith('/payments/v2/refund'))
+    expect(submissions).toHaveLength(2)
+    expect(submissions[0]?.method).toBe('POST')
+    expect(submissions[1]?.method).toBe('POST')
+    expect(submissions[0]?.body).toBe(submissions[1]?.body)
+    expect(JSON.parse(submissions[0]?.body ?? '{}')).toEqual({ merchantRefundId: 'SRMR1', originalMerchantOrderId: 'SRMoriginal', amount: 100 })
+    expect(submissions.map(call => call.headers.Authorization)).toEqual(['O-Bearer tok-1', 'O-Bearer tok-2'])
+    expect(phonePe.calls.filter(call => call.url.endsWith('/oauth/token'))).toHaveLength(2)
+  })
+
   it('sends the original merchant order, a unique refund ID, integer paise and the production authorization', async () => {
     const phonePe = fakePhonePe(tokenAnswer(), json(200, { refundId: 'OMR1', amount: 1234, state: 'PENDING' }), json(200, { refundId: 'OMR1', amount: 1234, state: 'COMPLETED' }))
     const gateway = createPhonePeGateway({ ...SETTINGS, environment: 'production' }, { fetch: phonePe.fetch, now: () => NOW })
