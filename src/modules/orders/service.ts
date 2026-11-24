@@ -251,6 +251,8 @@ export function createOrderService({ repository, addresses, delivery, audit, pay
       return {
         idempotencyKey: `${keyPrefix}${index}`, deliveryMethod: group.deliveryMethod, serviceAreaId: group.serviceAreaId,
         deliveryDate: planned.deliveryDate ?? indiaClock(now()).date, slot: slot ? { id: slot.slotId, name: slot.name, startTime: slot.startTime, endTime: slot.endTime } : null, orderBy: slot?.orderBy ?? null, cancelBy: slot?.cancelBy ?? null,
+        deliveryDetails: { ...address.deliveryDetails }, deliveryDetailsConfirmed: address.deliveryDetailsConfirmed,
+        addressKind: address.addressKind, deliveryPlaceId: address.deliveryPlaceId, deliveryPlaceName: address.deliveryPlaceName, locality: address.locality,
         recipientName: address.recipientName, recipientPhone: address.recipientPhone, addressLine1: address.line1, addressLine2: address.line2, landmark: address.landmark, city: address.city, pinCode: address.pinCode, doorstepNote,
         items: group.lines.map(line => ({
           productId: line.variant.productId, variantId: line.variant.variantId, productName: line.variant.productName, productNameGu: line.variant.productNameGu, variantName: line.variant.variantName,

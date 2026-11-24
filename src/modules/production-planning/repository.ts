@@ -1,3 +1,4 @@
+import { readDeliveryDetails } from '../customer-addresses/delivery-details.js'
 import type { Database } from '../../db/pool.js'
 import { RIDER_SHEET_LIMIT, type RiderSheetSlot, type RiderStopRow } from './rider-sheet.js'
 import type { DemandRow, SlotClosing } from './rules.js'
@@ -76,12 +77,13 @@ export function createProductionPlanRepository(database: Database): ProductionPl
       const [slots, stops, closings] = await Promise.all([
         database.query<Row>("select id, name, to_char(start_time, 'HH24:MI') as start_time, to_char(end_time, 'HH24:MI') as end_time from delivery_slots where id = $1", [slotId]),
         database.query<Row>(
-          `select o.id, o.order_number, o.recipient_name, o.recipient_phone, o.address_line1, o.address_line2, o.landmark, o.city, o.pin_code, o.doorstep_note,
+          `select o.id, o.order_number, o.recipient_name, o.recipient_phone, o.address_line1, o.address_line2, o.landmark, o.city, o.pin_code, o.doorstep_note, o.address_kind, o.delivery_place_id, o.delivery_place_name, o.locality, o.delivery_details, o.delivery_details_confirmed, coalesce(canonical.id, p.id) as delivery_place_group_id, coalesce(canonical.name, p.name) as delivery_place_group_name,
                   case when o.subscription_id is null then 'one_time' when bool_or(i.purchase_method = 'trial') then 'trial' else 'subscription' end as kind,
                   json_agg(json_build_object('productId', i.product_id, 'variantId', i.variant_id, 'productName', i.product_name, 'variantName', i.variant_name, 'quantity', i.quantity) order by i.product_name, i.variant_name) as items
            from orders o join order_items i on i.order_id = o.id
+           left join delivery_places p on p.id=o.delivery_place_id left join delivery_places canonical on canonical.id=p.merged_into_id
            where o.delivery_date = $1::date and o.delivery_slot_id = $2 and o.delivery_method = 'local_delivery' and o.status in ('placed', 'out_for_delivery')
-           group by o.id
+           group by o.id, p.id, canonical.id
            order by o.pin_code, o.id
            limit $3`,
           [date, slotId, RIDER_SHEET_LIMIT + 1],
@@ -95,6 +97,8 @@ export function createProductionPlanRepository(database: Database): ProductionPl
         stops: stops.rows.slice(0, RIDER_SHEET_LIMIT).map((row): RiderStopRow => ({
           orderId: String(row.id), orderNumber: String(row.order_number), recipientName: text(row.recipient_name), recipientPhone: text(row.recipient_phone),
           addressLine1: text(row.address_line1), addressLine2: text(row.address_line2), landmark: text(row.landmark), city: text(row.city), pinCode: text(row.pin_code), doorstepNote: text(row.doorstep_note),
+          deliveryDetails: readDeliveryDetails(row.delivery_details), deliveryDetailsConfirmed: Boolean(row.delivery_details_confirmed),
+          addressKind: (row.address_kind ?? 'unspecified') as RiderStopRow['addressKind'], deliveryPlaceId: row.delivery_place_id ? String(row.delivery_place_id) : null, deliveryPlaceName: text(row.delivery_place_name), locality: text(row.locality), deliveryPlaceGroupId: row.delivery_place_group_id ? String(row.delivery_place_group_id) : null, deliveryPlaceGroupName: text(row.delivery_place_group_name),
           kind: row.kind as RiderStopRow['kind'],
           items: (row.items as Array<Record<string, unknown>>).map(item => ({ productId: String(item.productId), variantId: String(item.variantId), productName: String(item.productName), variantName: String(item.variantName), quantity: Number(item.quantity) })),
         })),

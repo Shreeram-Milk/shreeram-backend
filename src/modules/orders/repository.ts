@@ -1,3 +1,5 @@
+import { readDeliveryDetails, type AddressDeliveryDetails } from '../customer-addresses/delivery-details.js'
+import type { AddressGrouping } from '../delivery-places/schema.js'
 import type { PoolClient } from 'pg'
 import type { Database } from '../../db/pool.js'
 import { withTransaction } from '../../db/transaction.js'
@@ -19,7 +21,7 @@ export type OrderItemView = {
 export type OrderSlot = { id: string; name: string; startTime: string; endTime: string }
 
 /** One order as customers and staff read it. */
-export type OrderView = {
+export type OrderView = AddressGrouping & AddressDeliveryDetails & {
   id: string; orderNumber: string; status: OrderStatus; deliveryMethod: DeliveryMethod
   /** "2026-10-15", an India calendar date. */
   deliveryDate: string; slot: OrderSlot | null; orderBy: string | null
@@ -55,7 +57,7 @@ export type NewOrderItem = {
   purchaseMethod?: 'buy_once' | 'trial' | 'subscription'
   isGift?: boolean
 }
-export type NewOrder = {
+export type NewOrder = AddressGrouping & AddressDeliveryDetails & {
   idempotencyKey: string; deliveryMethod: DeliveryMethod; serviceAreaId: string; deliveryDate: string; slot: OrderSlot | null; orderBy: string | null
   /** Until when the customer can cancel it; null for courier orders (they can be cancelled until sent). */
   cancelBy: string | null
@@ -137,7 +139,7 @@ const COMING_FIRST = `(o.status not in ('placed', 'out_for_delivery')),
   (case when o.status not in ('placed', 'out_for_delivery') then o.delivery_date end) desc`
 const ORDER_COLUMNS = `o.id, o.order_number, o.status, o.delivery_method, to_char(o.delivery_date, 'YYYY-MM-DD') as delivery_date, o.delivery_slot_id, ${SLOT_NAME} as slot_name,
   to_char(${SLOT_START}, 'HH24:MI') as slot_start, to_char(${SLOT_END}, 'HH24:MI') as slot_end, o.order_by, o.cancel_by,
-  o.recipient_name, o.recipient_phone, o.address_line1, o.address_line2, o.landmark, o.city, o.pin_code, o.doorstep_note,
+  o.recipient_name, o.recipient_phone, o.address_line1, o.address_line2, o.landmark, o.city, o.pin_code, o.doorstep_note, o.address_kind, o.delivery_place_id, o.delivery_place_name, o.locality, o.delivery_details, o.delivery_details_confirmed,
   o.subtotal_paise, o.discount_paise, o.total_paise, o.offer_title, o.offer_title_gu, o.payment_method, o.payment_status, o.placed_at, o.cancelled_at, o.cancel_reason,
   o.subscription_id, o.courier_name, o.tracking_url, o.money_returned_at`
 const ITEM_COLUMNS = 'id, order_id, product_id, variant_id, product_name, product_name_gu, variant_name, purchase_method, unit_price_paise, quantity, line_total_paise, is_gift'
@@ -154,6 +156,8 @@ const toOrder = (row: Row, items: OrderItemView[]): OrderView => ({
   orderBy: row.order_by ? iso(row.order_by) : null,
   cancelBy: row.cancel_by ? iso(row.cancel_by) : null,
   recipientName: String(row.recipient_name), recipientPhone: String(row.recipient_phone), addressLine1: String(row.address_line1), addressLine2: String(row.address_line2),
+  deliveryDetails: readDeliveryDetails(row.delivery_details), deliveryDetailsConfirmed: Boolean(row.delivery_details_confirmed),
+  addressKind: (row.address_kind ?? 'unspecified') as OrderView['addressKind'], deliveryPlaceId: row.delivery_place_id ? String(row.delivery_place_id) : null, deliveryPlaceName: String(row.delivery_place_name ?? ''), locality: String(row.locality ?? ''),
   landmark: String(row.landmark), city: String(row.city), pinCode: String(row.pin_code), doorstepNote: String(row.doorstep_note),
   subtotalPaise: Number(row.subtotal_paise), discountPaise: Number(row.discount_paise), totalPaise: Number(row.total_paise),
   offerTitle: String(row.offer_title ?? ''), offerTitleGu: String(row.offer_title_gu ?? ''),
@@ -203,12 +207,12 @@ export async function insertOrders(client: PoolClient, customerId: string, order
     const { rows } = await client.query<Row>(
       `insert into orders (customer_id, idempotency_key, delivery_method, service_area_id, delivery_date, delivery_slot_id, slot_name, slot_start_time, slot_end_time, order_by, cancel_by,
          recipient_name, recipient_phone, address_line1, address_line2, landmark, city, pin_code, doorstep_note,
-         subtotal_paise, discount_paise, total_paise, payment_method, payment_status, payment_id, placed_at, updated_at, offer_id, offer_title, offer_title_gu)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $25, $11, $12, $13, $14, $15, $16, $17, $18, $19, $26, $20, $21, $22, $23, $24, $24, $27, $28, $29) returning id`,
+         subtotal_paise, discount_paise, total_paise, payment_method, payment_status, payment_id, placed_at, updated_at, offer_id, offer_title, offer_title_gu, address_kind, delivery_place_id, delivery_place_name, locality, delivery_details, delivery_details_confirmed)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $25, $11, $12, $13, $14, $15, $16, $17, $18, $19, $26, $20, $21, $22, $23, $24, $24, $27, $28, $29, $30, $31, $32, $33, $34::jsonb, $35) returning id`,
       [customerId, order.idempotencyKey, order.deliveryMethod, order.serviceAreaId, order.deliveryDate, order.slot?.id ?? null, order.slot?.name ?? '', order.slot?.startTime ?? null, order.slot?.endTime ?? null, order.orderBy,
         order.recipientName, order.recipientPhone, order.addressLine1, order.addressLine2, order.landmark, order.city, order.pinCode, order.doorstepNote,
         order.subtotalPaise, order.totalPaise, order.payment.method, order.payment.method === 'credit' ? 'unpaid' : 'paid', paymentId, now, order.cancelBy,
-        order.discountPaise ?? 0, order.offer?.id ?? null, order.offer?.title ?? order.offerLabel?.title ?? '', order.offer?.titleGu ?? order.offerLabel?.titleGu ?? ''],
+        order.discountPaise ?? 0, order.offer?.id ?? null, order.offer?.title ?? order.offerLabel?.title ?? '', order.offer?.titleGu ?? order.offerLabel?.titleGu ?? '', order.addressKind ?? 'unspecified', order.deliveryPlaceId ?? null, order.deliveryPlaceName ?? '', order.locality ?? '', JSON.stringify(order.deliveryDetails ?? {}), order.deliveryDetailsConfirmed ?? false],
     )
     const orderId = String((rows[0] as Row).id)
     placed.push(orderId)

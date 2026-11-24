@@ -1,9 +1,12 @@
+import type { AddressDeliveryDetails } from '../customer-addresses/delivery-details.js'
+import type { AddressGrouping } from '../delivery-places/schema.js'
 import { isFinal, type PlanWarning, type SlotClosing } from './rules.js'
 
 /** One piece of an order a rider hands over. Gifts are included: they travel in the same crate. */
 export type RiderItem = { productId: string; variantId: string; productName: string; variantName: string; quantity: number }
 /** One house to visit, as the database gave it. */
-export type RiderStopRow = {
+export type RiderStopRow = AddressGrouping & AddressDeliveryDetails & {
+  deliveryPlaceGroupId?: string | null; deliveryPlaceGroupName?: string
   orderId: string; orderNumber: string; recipientName: string; recipientPhone: string
   addressLine1: string; addressLine2: string; landmark: string; city: string; pinCode: string; doorstepNote: string
   kind: 'one_time' | 'subscription' | 'trial'; items: RiderItem[]
@@ -34,11 +37,11 @@ const natural = (a: string, b: string) => normalized(a).localeCompare(normalized
 
 /** Within one PIN code: the same society or street together, then flat numbers in counting order (B-2 before B-10), then name. */
 const visitingOrder = (a: RiderStop, b: RiderStop) =>
-  natural(a.addressLine2, b.addressLine2) || natural(a.addressLine1, b.addressLine1) || natural(a.recipientName, b.recipientName) || a.orderNumber.localeCompare(b.orderNumber)
+  natural(a.deliveryPlaceGroupName || a.deliveryPlaceName || a.locality || a.addressLine2, b.deliveryPlaceGroupName || b.deliveryPlaceName || b.locality || b.addressLine2) || natural(a.deliveryDetails?.lane ?? '', b.deliveryDetails?.lane ?? '') || natural(a.deliveryDetails?.building ?? '', b.deliveryDetails?.building ?? '') || natural(a.deliveryDetails?.towerWing ?? '', b.deliveryDetails?.towerWing ?? '') || natural(a.deliveryDetails?.floor ?? '', b.deliveryDetails?.floor ?? '') || natural(a.deliveryDetails?.unit ?? '', b.deliveryDetails?.unit ?? '') || natural(a.addressLine1, b.addressLine1) || natural(a.recipientName, b.recipientName) || a.orderNumber.localeCompare(b.orderNumber)
 
 /** Same person, phone and address: one house, however many orders they placed for this window. */
 const houseKey = (stop: RiderStopRow) =>
-  [stop.recipientName, stop.recipientPhone, stop.addressLine1, stop.addressLine2, stop.landmark, stop.pinCode].map(normalized).join('|')
+  JSON.stringify([stop.recipientName, stop.recipientPhone, stop.addressLine1, stop.addressLine2, stop.landmark, stop.pinCode, stop.addressKind ?? 'unspecified', stop.deliveryPlaceId ?? '', stop.deliveryPlaceName ?? '', stop.locality ?? '', stop.deliveryDetails?.building ?? '', stop.deliveryDetails?.towerWing ?? '', stop.deliveryDetails?.floor ?? '', stop.deliveryDetails?.unit ?? '', stop.deliveryDetails?.lane ?? ''].map(normalized))
 /** A trial is worth flagging to the rider over a subscription, and a subscription over a one-off order. */
 const KIND_WEIGHT: Record<RiderStopRow['kind'], number> = { trial: 2, subscription: 1, one_time: 0 }
 

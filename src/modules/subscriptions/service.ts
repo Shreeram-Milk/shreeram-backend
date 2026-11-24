@@ -316,6 +316,8 @@ export function createSubscriptionService({ repository, orders, addresses, deliv
       unitPricePaise: variant.pricePaise, includeInProductionPlanning: variant.includeInProductionPlanning, productionUnit: variant.productionUnit, productionQuantity: variant.productionQuantity,
       ruleId, trialPlanId, planName, scheduleType, weekdays, deliveriesPerLine, startDate: input.startDate,
       address: {
+        deliveryDetails: { ...address.deliveryDetails }, deliveryDetailsConfirmed: address.deliveryDetailsConfirmed,
+        addressKind: address.addressKind, deliveryPlaceId: address.deliveryPlaceId, deliveryPlaceName: address.deliveryPlaceName, locality: address.locality,
         recipientName: address.recipientName, recipientPhone: address.recipientPhone, addressLine1: address.line1, addressLine2: address.line2, landmark: address.landmark, city: address.city, pinCode: address.pinCode,
         doorstepNote: doorstepNoteOf(await addresses.getInstructions(customerId)),
       },
@@ -331,6 +333,8 @@ export function createSubscriptionService({ repository, orders, addresses, deliv
     return {
       deliveryMethod: 'local_delivery', serviceAreaId, deliveryDate: date,
       slot: { id: line.slotId, name: line.slotName, startTime: line.startTime, endTime: line.endTime }, orderBy: orderByMoment(date, slot.condition)?.toISOString() ?? null, cancelBy: cancelMoment(date, slot.condition).toISOString(),
+      deliveryDetails: { ...record.address.deliveryDetails }, deliveryDetailsConfirmed: record.address.deliveryDetailsConfirmed,
+      addressKind: record.address.addressKind, deliveryPlaceId: record.address.deliveryPlaceId, deliveryPlaceName: record.address.deliveryPlaceName, locality: record.address.locality,
       recipientName: record.address.recipientName, recipientPhone: record.address.recipientPhone, addressLine1: record.address.addressLine1, addressLine2: record.address.addressLine2,
       landmark: record.address.landmark, city: record.address.city, pinCode: record.address.pinCode, doorstepNote: record.address.doorstepNote,
       items: [{

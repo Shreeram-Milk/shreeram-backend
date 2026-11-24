@@ -1,3 +1,7 @@
+import { createAddressRefinementRouter } from './modules/address-refinement/routes.js'
+import { createCloudflareAddressProvider } from './modules/address-refinement/provider.js'
+import { createDeliveryPlaceRepository } from './modules/delivery-places/repository.js'
+import { createAdminAddressGroupingRouter, createAdminDeliveryPlaceRouter, createCustomerDeliveryPlaceRouter } from './modules/delivery-places/routes.js'
 import type { Express } from 'express'
 import { createRefundRepository } from './modules/refunds/repository.js'
 import { createRefundService } from './modules/refunds/service.js'
@@ -112,7 +116,7 @@ import { createRiderRepository } from './modules/rider/repository.js'
 import { createRiderRouter } from './modules/rider/routes.js'
 import { createRiderService } from './modules/rider/service.js'
 
-type Dependencies = { env: Pick<Env, 'NODE_ENV' | 'CORS_ORIGINS' | 'AUTH_SECRET' | 'MAIL_MODE' | 'SMTP_HOST' | 'SMTP_PORT' | 'SMTP_USER' | 'SMTP_PASS' | 'MAIL_FROM' | 'AWS_REGION' | 'S3_MEDIA_BUCKET' | 'PHONEPE_ENV' | 'PHONEPE_CLIENT_ID' | 'PHONEPE_CLIENT_SECRET' | 'PHONEPE_CLIENT_VERSION' | 'PHONEPE_MERCHANT_ID' | 'PHONEPE_WEBHOOK_USERNAME' | 'PHONEPE_WEBHOOK_PASSWORD' | 'PUSH_MODE' | 'FIREBASE_SERVICE_ACCOUNT_FILE' | 'FIREBASE_SERVICE_ACCOUNT_JSON' | 'REVIEW_ACCOUNT_EMAIL' | 'REVIEW_ACCOUNT_CODE' | 'GOOGLE_WEB_CLIENT_ID'>; database: Database; sender?: CodeSender; customerSender?: CustomerCodeSender; storage?: ObjectStorage; pushSender?: PushSender }
+type Dependencies = { env: Pick<Env, 'NODE_ENV' | 'CORS_ORIGINS' | 'AUTH_SECRET' | 'MAIL_MODE' | 'SMTP_HOST' | 'SMTP_PORT' | 'SMTP_USER' | 'SMTP_PASS' | 'MAIL_FROM' | 'AWS_REGION' | 'S3_MEDIA_BUCKET' | 'PHONEPE_ENV' | 'PHONEPE_CLIENT_ID' | 'PHONEPE_CLIENT_SECRET' | 'PHONEPE_CLIENT_VERSION' | 'PHONEPE_MERCHANT_ID' | 'PHONEPE_WEBHOOK_USERNAME' | 'PHONEPE_WEBHOOK_PASSWORD' | 'PUSH_MODE' | 'FIREBASE_SERVICE_ACCOUNT_FILE' | 'FIREBASE_SERVICE_ACCOUNT_JSON' | 'REVIEW_ACCOUNT_EMAIL' | 'REVIEW_ACCOUNT_CODE' | 'GOOGLE_WEB_CLIENT_ID' | 'ADDRESS_AI_ENABLED' | 'CLOUDFLARE_ACCOUNT_ID' | 'CLOUDFLARE_API_TOKEN'>; database: Database; sender?: CodeSender; customerSender?: CustomerCodeSender; storage?: ObjectStorage; pushSender?: PushSender }
 
 /**
  * Emails the customer's sign-in code through the same SMTP settings as the admin login; otherwise prints it in the backend window
@@ -218,6 +222,8 @@ export function createRoutes({ env, database, sender, customerSender, storage, p
   const adjustments = createAdjustmentService({ repository: createAdjustmentRepository(database), audit, notifier })
   const wallet = createWalletService({ repository: createWalletRepository(database), payments, audit, notifier })
   const productionPlans = createProductionPlanService({ repository: createProductionPlanRepository(database), horizonDays: HORIZON_DAYS, jobStatus: () => subscriptions.jobStatus() })
+  const addressRefinementProvider = env.ADDRESS_AI_ENABLED && env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_API_TOKEN
+    ? createCloudflareAddressProvider({ accountId: env.CLOUDFLARE_ACCOUNT_ID, token: env.CLOUDFLARE_API_TOKEN }) : undefined
   const customerAddresses = createCustomerAddressService({ repository: createCustomerAddressRepository(database), delivery })
   const supportTickets = createSupportTicketService({ repository: createSupportTicketRepository(database), audit })
   const customers = createCustomerService({ repository: createCustomerRepository(database), addresses: createCustomerAddressRepository(database), audit })
@@ -233,6 +239,7 @@ export function createRoutes({ env, database, sender, customerSender, storage, p
     app.use('/customer/payments', createCustomerPaymentRouter({ auth: customerAuth, payments }))
     app.use('/admin/payments', createAdminPaymentRouter({ auth, payments, allowedOrigins: env.CORS_ORIGINS }))
     app.use('/customer', createCustomerAuthRouter({ auth: customerAuth }))
+    app.use('/customer', createAddressRefinementRouter({ auth: customerAuth, addresses: createCustomerAddressRepository(database), database, provider: addressRefinementProvider }))
     app.use('/customer', createCustomerAddressRouter({ auth: customerAuth, addresses: customerAddresses }))
     app.use('/customer', createCustomerOrderRouter({ auth: customerAuth, orders }))
     app.use('/customer', createCustomerSubscriptionRouter({ auth: customerAuth, subscriptions }))
@@ -270,6 +277,10 @@ export function createRoutes({ env, database, sender, customerSender, storage, p
     app.use('/admin/trial-plans', createAdminTrialPlanRouter({ auth, trialPlans, allowedOrigins: env.CORS_ORIGINS }))
     app.use('/admin/subscription-rules', createAdminSubscriptionRuleRouter({ auth, subscriptionRules, allowedOrigins: env.CORS_ORIGINS }))
     app.use('/public/delivery', createPublicDeliveryRouter({ delivery }))
+    const deliveryPlaces = createDeliveryPlaceRepository(database)
+    app.use('/admin/customers', createAdminAddressGroupingRouter({ auth, places: deliveryPlaces, audit, allowedOrigins: env.CORS_ORIGINS }))
+    app.use('/admin/delivery-places', createAdminDeliveryPlaceRouter({ auth, places: deliveryPlaces, audit, allowedOrigins: env.CORS_ORIGINS }))
+    app.use('/customer/delivery-places', createCustomerDeliveryPlaceRouter({ auth: customerAuth, places: deliveryPlaces }))
     app.use('/admin/pin-directory', createAdminPinDirectoryRouter({ auth, directory: createPinDirectoryRepository(database), allowedOrigins: env.CORS_ORIGINS }))
     app.use('/admin/banners', createAdminBannerRouter({ auth, banners, allowedOrigins: env.CORS_ORIGINS }))
     app.use('/admin/offers', createAdminOfferRouter({ auth, offers, allowedOrigins: env.CORS_ORIGINS }))

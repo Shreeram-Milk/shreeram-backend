@@ -1,3 +1,5 @@
+import { readDeliveryDetails, type AddressDeliveryDetails } from '../customer-addresses/delivery-details.js'
+import type { AddressGrouping } from '../delivery-places/schema.js'
 import type { PoolClient } from 'pg'
 import type { Database } from '../../db/pool.js'
 import { withTransaction } from '../../db/transaction.js'
@@ -18,7 +20,7 @@ export type SubscriptionGift = {
   variantId: string; productId: string; productName: string; productNameGu: string; variantName: string; quantity: number
   includeInProductionPlanning: boolean; productionUnit: string; productionQuantity: number
 }
-export type SubscriptionAddress = { recipientName: string; recipientPhone: string; addressLine1: string; addressLine2: string; landmark: string; city: string; pinCode: string; doorstepNote: string }
+export type SubscriptionAddress = AddressGrouping & AddressDeliveryDetails & { recipientName: string; recipientPhone: string; addressLine1: string; addressLine2: string; landmark: string; city: string; pinCode: string; doorstepNote: string }
 export type SubscriptionLine = { id: string; slotId: string; slotName: string; startTime: string; endTime: string; quantity: number }
 export type StoredPause = Pause & { id: string }
 export type StoredSkip = { lineId: string; date: string; reason: SkipReason }
@@ -122,7 +124,7 @@ const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : S
 const SUBSCRIPTION_COLUMNS = `s.id, s.subscription_number, s.customer_id, c.name as customer_name, coalesce(c.phone, nullif(c.email, '')) as customer_phone, s.kind, s.product_id, s.variant_id, s.product_name, s.product_name_gu,
   s.variant_name, s.unit_price_paise, s.include_in_production_planning, s.production_unit, s.production_quantity, s.subscription_rule_id, s.trial_plan_id, s.plan_name,
   s.schedule_type, s.weekdays, s.deliveries_per_line, to_char(s.start_date, 'YYYY-MM-DD') as start_date,
-  s.recipient_name, s.recipient_phone, s.address_line1, s.address_line2, s.landmark, s.city, s.pin_code, s.doorstep_note,
+  s.recipient_name, s.recipient_phone, s.address_line1, s.address_line2, s.landmark, s.city, s.pin_code, s.doorstep_note, s.address_kind, s.delivery_place_id, s.delivery_place_name, s.locality, s.delivery_details, s.delivery_details_confirmed,
   s.payment_method, s.payment_id, s.total_paise, s.offer_title, s.offer_title_gu, s.discount_paise, s.gift, s.status, s.cancelled_at, s.cancel_reason, s.created_at`
 
 const toBase = (row: Row): Omit<SubscriptionRecord, 'lines' | 'pauses' | 'skips' | 'deliveries'> => ({
@@ -134,6 +136,8 @@ const toBase = (row: Row): Omit<SubscriptionRecord, 'lines' | 'pauses' | 'skips'
   scheduleType: row.schedule_type as ScheduleType, weekdays: ((row.weekdays as number[] | null) ?? []).map(Number), deliveriesPerLine: Number(row.deliveries_per_line), startDate: String(row.start_date),
   address: {
     recipientName: String(row.recipient_name), recipientPhone: String(row.recipient_phone), addressLine1: String(row.address_line1), addressLine2: String(row.address_line2),
+    deliveryDetails: readDeliveryDetails(row.delivery_details), deliveryDetailsConfirmed: Boolean(row.delivery_details_confirmed),
+    addressKind: (row.address_kind ?? 'unspecified') as SubscriptionAddress['addressKind'], deliveryPlaceId: row.delivery_place_id ? String(row.delivery_place_id) : null, deliveryPlaceName: String(row.delivery_place_name ?? ''), locality: String(row.locality ?? ''),
     landmark: String(row.landmark), city: String(row.city), pinCode: String(row.pin_code), doorstepNote: String(row.doorstep_note),
   },
   paymentMethod: row.payment_method as 'credit' | 'online', paymentId: row.payment_id ? String(row.payment_id) : null, totalPaise: Number(row.total_paise),
@@ -151,13 +155,13 @@ export async function insertSubscription(client: Pick<PoolClient, 'query'>, draf
     `insert into subscriptions (customer_id, kind, product_id, variant_id, product_name, product_name_gu, variant_name, unit_price_paise, include_in_production_planning, production_unit, production_quantity,
        subscription_rule_id, trial_plan_id, plan_name, schedule_type, weekdays, deliveries_per_line, start_date,
        recipient_name, recipient_phone, address_line1, address_line2, landmark, city, pin_code, doorstep_note, payment_method, payment_id, total_paise, idempotency_key,
-       offer_id, offer_title, offer_title_gu, discount_paise, gift)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::smallint[], $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35::jsonb) returning id`,
+       offer_id, offer_title, offer_title_gu, discount_paise, gift, address_kind, delivery_place_id, delivery_place_name, locality, delivery_details, delivery_details_confirmed)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::smallint[], $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35::jsonb, $36, $37, $38, $39, $40::jsonb, $41) returning id`,
     [draft.customerId, draft.kind, draft.productId, draft.variantId, draft.productName, draft.productNameGu, draft.variantName, draft.unitPricePaise, draft.includeInProductionPlanning, draft.productionUnit, draft.productionQuantity,
       draft.ruleId, draft.trialPlanId, draft.planName, draft.scheduleType, draft.weekdays, draft.deliveriesPerLine, draft.startDate,
       draft.address.recipientName, draft.address.recipientPhone, draft.address.addressLine1, draft.address.addressLine2, draft.address.landmark, draft.address.city, draft.address.pinCode, draft.address.doorstepNote,
       draft.paymentMethod, paymentId, draft.totalPaise, draft.idempotencyKey,
-      draft.offer?.id ?? null, draft.offer?.title ?? '', draft.offer?.titleGu ?? '', draft.offer?.discountPaise ?? 0, draft.offer?.gift ? JSON.stringify(draft.offer.gift) : null],
+      draft.offer?.id ?? null, draft.offer?.title ?? '', draft.offer?.titleGu ?? '', draft.offer?.discountPaise ?? 0, draft.offer?.gift ? JSON.stringify(draft.offer.gift) : null, draft.address.addressKind ?? 'unspecified', draft.address.deliveryPlaceId ?? null, draft.address.deliveryPlaceName ?? '', draft.address.locality ?? '', JSON.stringify(draft.address.deliveryDetails ?? {}), draft.address.deliveryDetailsConfirmed ?? false],
   )
   const id = String((rows[0] as Row).id)
   if (draft.offer) {

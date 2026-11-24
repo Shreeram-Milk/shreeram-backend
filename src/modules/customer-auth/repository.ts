@@ -142,7 +142,8 @@ export function createCustomerAuthRepository(database: Database): CustomerAuthRe
         // no phone is ever notified for a deleted account.
         `with signed_out as (update customer_sessions set revoked_at = $2 where customer_id = $1 and revoked_at is null returning 1),
               push_removed as (delete from push_tokens where customer_id = $1 returning 1),
-              addresses_blanked as (update customer_addresses set recipient_name = 'Removed', recipient_phone = '+910000000000', line1 = 'Removed', line2 = '', landmark = '', city = '', is_default = false, removed_at = coalesce(removed_at, $2), updated_at = now() where customer_id = $1 returning 1),
+              addresses_blanked as (update customer_addresses set recipient_name = 'Removed', recipient_phone = '+910000000000', line1 = 'Removed', line2 = '', landmark = '', city = '', address_kind = 'unspecified', delivery_place_id = null, delivery_place_name = '', locality = '', delivery_details = '{}'::jsonb, delivery_details_confirmed = false, is_default = false, removed_at = coalesce(removed_at, $2), updated_at = now() where customer_id = $1 returning 1),
+              refinement_blanked as (update delivery_address_refinements set suggestion = '{}'::jsonb, input_hash = repeat('0', 64), model = 'removed', updated_at = now() where address_id in (select id from customer_addresses where customer_id = $1) returning 1),
               notes_blanked as (update customer_doorstep_instructions set additional_instructions = '', updated_at = now() where customer_id = $1 returning 1),
               tickets_blanked as (update support_ticket_messages set body = '[removed]' where author = 'customer' and ticket_id in (select id from support_tickets where customer_id = $1) returning 1)
          update customers set status = 'deleted', phone = null, name = '', email = '', google_subject = null, admin_note = '', deleted_at = $2, updated_at = now() where id = $1`,
