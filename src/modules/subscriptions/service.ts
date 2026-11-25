@@ -65,6 +65,7 @@ export type SubscriptionView = {
   lines: ViewLine[]; pauses: StoredPause[]; openPause: Pause | null
   nextDelivery: { date: string; slotName: string; quantity: number } | null
   days: ScheduleDay[]
+  calendar: { changeableDates: string[]; resumableDates: string[] }
 }
 export type AdminSubscriptionView = SubscriptionView & {
   customerId: string; customerName: string; customerPhone: string; paymentId: string | null
@@ -174,6 +175,26 @@ export function createSubscriptionService({ repository, orders, addresses, deliv
     const ordered = [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, entries]) => ({ date, lines: entries.sort((a, b) => a.startTime.localeCompare(b.startTime)) }))
     const next = ordered.flatMap(entry => entry.lines.filter(line => line.state === 'upcoming' || line.state === 'placed' || line.state === 'out_for_delivery').map(line => ({ date: entry.date, slotName: line.slotName, quantity: line.quantity })))[0] ?? null
     const ends = lines.map(line => line.endDate)
+    // Full-plan calendar dates, without inflating the 21-day delivery cards sent to the app.
+    const changeableDates = new Set<string>()
+    const resumableDates = new Set<string>()
+    const calendarEnd = addDays(day, 364)
+    const editable = (date: string) => date >= day && date <= calendarEnd && !record.lines.some(line => locked(rules, line, date))
+    if (record.status === 'active') for (const line of record.lines) {
+      const plan = plans.get(line.id)
+      for (const date of plan?.dates ?? []) {
+        const order = liveOrders.find(item => item.lineId === line.id && item.date === date)
+        if (editable(date) && (!order || order.status === 'placed')) changeableDates.add(date)
+      }
+      const planEnd = plan?.complete ? plan.dates.at(-1) : calendarEnd
+      if (!planEnd) continue
+      for (const pause of record.pauses) {
+        const until = [pause.untilDate ?? calendarEnd, planEnd, calendarEnd].sort()[0]!
+        for (let date = pause.fromDate > day ? pause.fromDate : day; date <= until; date = addDays(date, 1)) {
+          if (editable(date) && onSchedule(date, scheduleOf(record)) && !record.skips.some(skip => skip.lineId === line.id && skip.date === date)) resumableDates.add(date)
+        }
+      }
+    }
     return {
       id: record.id, number: record.number, kind: record.kind, status, productId: record.productId, variantId: record.variantId, productName: record.productName, productNameGu: record.productNameGu,
       variantName: record.variantName, unitPricePaise: record.unitPricePaise, planName: record.planName, scheduleType: record.scheduleType, weekdays: record.weekdays,
@@ -183,6 +204,7 @@ export function createSubscriptionService({ repository, orders, addresses, deliv
       gift: record.gift ? { productName: record.gift.productName, productNameGu: record.gift.productNameGu, variantName: record.gift.variantName, quantity: record.gift.quantity } : null,
       cancelledAt: record.cancelledAt, cancelReason: record.cancelReason, createdAt: record.createdAt,
       lines, pauses: record.pauses, openPause: openPause(record.pauses), nextDelivery: next, days: ordered,
+      calendar: { changeableDates: [...changeableDates].sort(), resumableDates: [...resumableDates].sort() },
     }
   }
 

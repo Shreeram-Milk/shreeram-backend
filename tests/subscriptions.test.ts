@@ -458,6 +458,7 @@ describe('individual custom dates and restoring paused dates', () => {
     const created = await subscribe(api, token, body)
     expect(created.status).toBe(201)
     expect(created.body.subscription.endDate).toBe('2026-10-16')
+    expect(created.body.subscription.calendar.changeableDates).toEqual(selectedDates)
     expect(api.orders.skips).toHaveLength(6)
     expect(api.orders.orders.filter(order => order.status !== 'cancelled').every(order => selectedDates.includes(order.deliveryDate))).toBe(true)
     api.clock.set('2026-10-14T06:00:00.000Z')
@@ -547,4 +548,25 @@ it('cancels a generated tail replacement when restoring an earlier date, keeping
   expect(api.orders.orders.filter(order => order.status !== 'cancelled').map(order => order.deliveryDate).sort()).toEqual(['2026-10-11', '2026-10-12', '2026-10-13'])
   expect(api.orders.orders.find(order => order.deliveryDate === '2026-10-14')?.status).toBe('cancelled')
   expect(api.orders.skips).toHaveLength(0)
+})
+
+
+it('exposes full-plan calendar dates beyond the 21-day cards and excludes custom gaps and cut-off dates', async () => {
+  const api = await createTestApi()
+  const s = await subscribableShop(api)
+  api.subscriptionRules.rows.find(item => item.id === s.ruleId)!.maxDays = 60
+  const { token, addressId } = await creditCustomer(api, 500_000)
+  const started = await subscribe(api, token, { ...withoutLength(draft(s, addressId)), endDate: '2026-11-15' })
+  const id = started.body.subscription.id as string
+  expect(started.body.subscription.calendar.changeableDates).toContain('2026-11-15')
+  expect(started.body.subscription.days.some((day: { date: string }) => day.date === '2026-11-15')).toBe(false)
+  const paused = await request(api.app).post(`/customer/subscriptions/${id}/pause`).set(bearer(token)).send({ fromDate: '2026-11-10', untilDate: '2026-11-10' })
+  expect(paused.body.subscription.calendar.resumableDates).toContain('2026-11-10')
+  expect(paused.body.subscription.calendar.changeableDates).not.toContain('2026-11-10')
+  const restored = await request(api.app).post(`/customer/subscriptions/${id}/resume`).set(bearer(token)).send({ fromDate: '2026-11-10', onlyDate: true })
+  expect(restored.body.subscription.calendar.changeableDates).toContain('2026-11-10')
+  expect(restored.body.subscription.calendar.resumableDates).not.toContain('2026-11-10')
+  api.clock.set('2026-10-11T06:00:00.000Z')
+  const fresh = await request(api.app).get(`/customer/subscriptions/${id}`).set(bearer(token))
+  expect(fresh.body.subscription.calendar.changeableDates).not.toContain('2026-10-11')
 })
