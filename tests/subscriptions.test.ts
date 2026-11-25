@@ -437,3 +437,97 @@ describe('switching off a product with running plans', () => {
     expect(allowed.status).toBe(200)
   })
 })
+
+
+describe('individual custom dates and restoring paused dates', () => {
+  async function customShop(api: TestApi) {
+    const s = await subscribableShop(api)
+    const rule = api.subscriptionRules.rows.find(item => item.id === s.ruleId)!
+    rule.systemType = 'custom_weekdays'
+    return s
+  }
+  it('prices only selected days, preserves gaps for every slot and never generates a gap delivery', async () => {
+    const api = await createTestApi()
+    const s = await customShop(api)
+    const { token, addressId } = await creditCustomer(api, 100_000)
+    const selectedDates = ['2026-10-11', '2026-10-13', '2026-10-16']
+    const body = { ...withoutLength(draft(s, addressId)), selectedDates, endDate: '2026-10-16', lines: [{ slotId: s.slot, quantity: 1 }, { slotId: s.evening, quantity: 2 }] }
+    const quoted = await request(api.app).post('/customer/subscriptions/quote').set(bearer(token)).send(body)
+    expect(quoted.status).toBe(200)
+    expect(quoted.body.quote).toMatchObject({ selectedDates, deliveriesPerLine: 3, totalPaise: 31_500, endDate: '2026-10-16' })
+    const created = await subscribe(api, token, body)
+    expect(created.status).toBe(201)
+    expect(created.body.subscription.endDate).toBe('2026-10-16')
+    expect(api.orders.skips).toHaveLength(6)
+    expect(api.orders.orders.filter(order => order.status !== 'cancelled').every(order => selectedDates.includes(order.deliveryDate))).toBe(true)
+    api.clock.set('2026-10-14T06:00:00.000Z')
+    await adminSend(api, s.cookie, 'post', '/admin/subscriptions/run', {})
+    expect(api.orders.orders.filter(order => order.status !== 'cancelled').map(order => order.deliveryDate).sort()).toEqual(selectedDates.flatMap(date => [date, date]).sort())
+  })
+  it('keeps the exact selected dates through online payment confirmation', async () => {
+    const api = await createTestApi()
+    const s = await customShop(api)
+    const { token, addressId } = await customerSignUp(api, '9824612345')
+    const selectedDates = ['2026-10-11', '2026-10-13']
+    const started = await subscribe(api, token, { ...withoutLength(draft(s, addressId)), selectedDates })
+    expect(started.status).toBe(201)
+    await request(api.app).post(`/customer/payments/${started.body.payment.merchantOrderId}/confirm`).set(bearer(token))
+    await adminSend(api, s.cookie, 'post', '/admin/subscriptions/run', {})
+    const id = api.subscriptions.subscriptions[0]!.id
+    const result = await request(api.app).get(`/customer/subscriptions/${id}`).set(bearer(token))
+    expect(result.body.subscription).toMatchObject({ deliveriesPerLine: 2, totalPaise: 7000, endDate: '2026-10-13' })
+    expect(api.orders.orders.filter(order => order.status !== 'cancelled').map(order => order.deliveryDate)).toEqual(selectedDates)
+  })
+  it('rejects duplicate, impossible, mismatched and excessive dates, and explicit dates for daily plans', async () => {
+    const api = await createTestApi()
+    const s = await customShop(api)
+    const { token, addressId } = await creditCustomer(api, 100_000)
+    const base = withoutLength(draft(s, addressId))
+    for (const extra of [{ selectedDates: [] }, { selectedDates: ['2026-10-11', '2026-10-11'] }, { selectedDates: ['2026-10-11', '2026-02-30'] }, { selectedDates: ['2026-10-12', '2026-10-14'] }, { selectedDates: ['2026-10-11', '2026-10-13'], endDate: '2026-10-14' }]) {
+      expect((await request(api.app).post('/customer/subscriptions/quote').set(bearer(token)).send({ ...base, ...extra })).status).toBe(400)
+    }
+    expect((await request(api.app).post('/customer/subscriptions/quote').set(bearer(token)).send({ ...base, selectedDates: ['2026-10-11', '2026-11-11'] })).body.error.code).toBe('LENGTH_TOO_LONG')
+    api.subscriptionRules.rows.find(item => item.id === s.ruleId)!.systemType = 'daily'
+    expect((await request(api.app).post('/customer/subscriptions/quote').set(bearer(token)).send({ ...base, selectedDates: ['2026-10-11', '2026-10-13'] })).body.error.code).toBe('CUSTOM_DATES_NOT_ALLOWED')
+  })
+  it.each(['2026-10-11', '2026-10-12', '2026-10-13'])('restores only %s from a three-day vacation', async date => {
+    const api = await createTestApi()
+    const s = await subscribableShop(api)
+    const { token, addressId } = await creditCustomer(api, 100_000)
+    const id = (await subscribe(api, token, draft(s, addressId, { deliveries: 5 }))).body.subscription.id as string
+    await request(api.app).post(`/customer/subscriptions/${id}/pause`).set(bearer(token)).send({ fromDate: '2026-10-11', untilDate: '2026-10-13' })
+    const resumed = await request(api.app).post(`/customer/subscriptions/${id}/resume`).set(bearer(token)).send({ fromDate: date, onlyDate: true })
+    expect(resumed.status).toBe(200)
+    for (const day of ['2026-10-11', '2026-10-12', '2026-10-13']) {
+      expect(resumed.body.subscription.pauses.some((pause: { fromDate: string; untilDate: string | null }) => pause.fromDate <= day && (!pause.untilDate || pause.untilDate >= day))).toBe(day !== date)
+    }
+    expect(api.orders.orders.some(order => order.deliveryDate === date && order.status === 'placed')).toBe(true)
+  })
+  it('restores one day of an open pause without ending the open pause or cancelling a later vacation', async () => {
+    const api = await createTestApi()
+    const s = await subscribableShop(api)
+    const { token, addressId } = await creditCustomer(api, 100_000)
+    const id = (await subscribe(api, token, draft(s, addressId))).body.subscription.id as string
+    await request(api.app).post(`/customer/subscriptions/${id}/pause`).set(bearer(token)).send({ fromDate: '2026-10-11' })
+    const restored = await request(api.app).post(`/customer/subscriptions/${id}/resume`).set(bearer(token)).send({ fromDate: '2026-10-12', onlyDate: true })
+    expect(restored.body.subscription.openPause).toMatchObject({ fromDate: '2026-10-13', untilDate: null })
+    const noPause = await request(api.app).post(`/customer/subscriptions/${id}/resume`).set(bearer(token)).send({ fromDate: '2026-10-12', onlyDate: true })
+    expect(noPause.body.error.code).toBe('NOT_PAUSED')
+  })
+  it('supports separate paused days and removes a generated replacement when that day is restored', async () => {
+    const api = await createTestApi()
+    const s = await subscribableShop(api)
+    const { token, addressId } = await creditCustomer(api, 100_000)
+    const id = (await subscribe(api, token, draft(s, addressId))).body.subscription.id as string
+    for (const date of ['2026-10-11', '2026-10-13']) expect((await request(api.app).post(`/customer/subscriptions/${id}/pause`).set(bearer(token)).send({ fromDate: date, untilDate: date })).status).toBe(200)
+    // The worker generates a replacement on the old tail before the customer restores a day.
+    await adminSend(api, s.cookie, 'post', '/admin/subscriptions/run', {})
+    const restored = await request(api.app).post(`/customer/subscriptions/${id}/resume`).set(bearer(token)).send({ fromDate: '2026-10-11', onlyDate: true })
+    expect(restored.status).toBe(200)
+    expect(restored.body.subscription.pauses).toHaveLength(1)
+    expect(restored.body.subscription.pauses[0]).toMatchObject({ fromDate: '2026-10-13', untilDate: '2026-10-13' })
+    api.clock.set('2026-10-11T06:00:00.000Z')
+    await adminSend(api, s.cookie, 'post', '/admin/subscriptions/run', {})
+    expect(api.orders.orders.filter(order => order.status !== 'cancelled').map(order => order.deliveryDate).sort()).toEqual(['2026-10-11', '2026-10-12', '2026-10-14'])
+  })
+})

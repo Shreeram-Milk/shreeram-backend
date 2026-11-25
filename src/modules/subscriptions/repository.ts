@@ -42,6 +42,7 @@ export type SubscriptionRecord = {
 
 /** Everything needed to write a new subscription. The service has checked and priced it. */
 export type SubscriptionDraft = {
+  initialSkipDates?: string[]
   customerId: string; kind: SubscriptionKind; productId: string; variantId: string; productName: string; productNameGu: string; variantName: string; unitPricePaise: number
   includeInProductionPlanning: boolean; productionUnit: string; productionQuantity: number
   ruleId: string | null; trialPlanId: string | null; planName: string; scheduleType: ScheduleType; weekdays: number[]; deliveriesPerLine: number; startDate: string
@@ -88,7 +89,7 @@ export interface SubscriptionRepository {
   /** Adds a pause, refusing one that overlaps an earlier pause. Under a lock on the subscription. */
   addPause(subscriptionId: string, pause: Pause, adminId: string | null): Promise<void>
   /** Ends the open or covering pause so deliveries start again on `fromDate`. False when nothing was paused then. */
-  resume(subscriptionId: string, fromDate: string): Promise<boolean>
+  resume(subscriptionId: string, fromDate: string, onlyDate?: boolean): Promise<boolean>
   /**
    * Writes the order for one delivery, re-checking under a lock that the subscription is still active and the day is still
    * a delivery (not skipped, not paused, no order yet). A credit customer over the limit gets the day skipped instead.
@@ -174,6 +175,11 @@ export async function insertSubscription(client: Pick<PoolClient, 'query'>, draf
     `insert into subscription_lines (subscription_id, delivery_slot_id, slot_name, slot_start_time, slot_end_time, quantity)
      select $1, l.slot_id, l.slot_name, l.start_time::time, l.end_time::time, l.quantity from jsonb_to_recordset($2::jsonb) as l(slot_id uuid, slot_name text, start_time text, end_time text, quantity integer)`,
     [id, JSON.stringify(draft.lines.map(line => ({ slot_id: line.slotId, slot_name: line.slotName, start_time: line.startTime, end_time: line.endTime, quantity: line.quantity })))],
+  )
+  if (draft.initialSkipDates?.length) await client.query(
+    `insert into subscription_skips (subscription_id, subscription_line_id, delivery_date, reason)
+     select $1, l.id, d::date, 'customer' from subscription_lines l cross join jsonb_array_elements_text($2::jsonb) d where l.subscription_id = $1`,
+    [id, JSON.stringify(draft.initialSkipDates)],
   )
   await client.query('insert into subscription_activity (subscription_id, kind, detail) values ($1, $2, $3::jsonb)', [id, 'started', JSON.stringify({ paymentMethod: draft.paymentMethod, totalPaise: draft.totalPaise })])
   return id
@@ -289,15 +295,20 @@ export function createSubscriptionRepository(database: Database): SubscriptionRe
       await activityIn(client, subscriptionId, 'paused', { fromDate: pause.fromDate, untilDate: pause.untilDate }, adminId)
     }),
 
-    resume: (subscriptionId, fromDate) => withTransaction(database, async client => {
+    resume: (subscriptionId, fromDate, onlyDate = false) => withTransaction(database, async client => {
       if ((await lock(client, subscriptionId)) !== 'active') throw new AppError(409, 'SUBSCRIPTION_NOT_ACTIVE', 'This subscription is not active.')
       // The pause still running (or not yet started) on the resume date.
       const { rows } = await client.query<Row>(
-        "select id, to_char(from_date, 'YYYY-MM-DD') as from_date from subscription_pauses where subscription_id = $1 and (until_date is null or until_date >= $2) order by from_date limit 1",
-        [subscriptionId, fromDate],
+        "select id, created_by, to_char(from_date, 'YYYY-MM-DD') as from_date, to_char(until_date, 'YYYY-MM-DD') as until_date from subscription_pauses where subscription_id = $1 and (until_date is null or until_date >= $2) and (not $3::boolean or from_date <= $2) order by from_date limit 1",
+        [subscriptionId, fromDate, onlyDate],
       )
       const pause = rows[0]
       if (!pause) return false
+      // Restoring one date splits a vacation, preserving every other paused date.
+      if (onlyDate && (pause.until_date === null || String(pause.until_date) > fromDate)) await client.query(
+        "insert into subscription_pauses (subscription_id, from_date, until_date, created_by) values ($1, ($2::date + interval '1 day')::date, $3, $4)",
+        [subscriptionId, fromDate, pause.until_date, pause.created_by],
+      )
       // A pause that has not begun by the resume date never takes effect: it is removed. Otherwise it ends the day before.
       if (String(pause.from_date) >= fromDate) await client.query('delete from subscription_pauses where id = $1', [pause.id])
       else await client.query("update subscription_pauses set until_date = ($2::date - interval '1 day')::date where id = $1", [pause.id, fromDate])

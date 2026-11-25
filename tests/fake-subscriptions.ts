@@ -58,6 +58,7 @@ export function createFakeSubscriptionRepository(stores: {
       ...rest, offerTitle: offer?.title ?? '', offerTitleGu: offer?.titleGu ?? '', discountPaise: offer?.discountPaise ?? 0, gift: offer?.gift ?? null, id, number: `SUB-${++counter}`, customerId, paymentId, status: 'active', cancelledAt: null, cancelReason: '', createdAt: stores.now().toISOString(), idempotencyKey,
       lines: lines.map(line => ({ ...line, id: randomUUID() })),
     })
+    for (const line of subscriptions.find(item => item.id === id)!.lines) for (const date of draft.initialSkipDates ?? []) stores.orders.skips.push({ subscriptionId: id, lineId: line.id, date, reason: 'customer', createdAt: stores.now().toISOString() })
     if (offer) stores.offers?.redemptions.push({ offerId: offer.id, customerId, checkoutKey: `sub:${id}`, orderId: null, subscriptionId: id, discountPaise: offer.discountPaise })
     act(id, 'started', { paymentMethod: draft.paymentMethod, totalPaise: draft.totalPaise })
     return id
@@ -110,10 +111,11 @@ export function createFakeSubscriptionRepository(stores: {
       pauses.push({ id: randomUUID(), subscriptionId, fromDate: pause.fromDate, untilDate: pause.untilDate })
       act(subscriptionId, 'paused', { fromDate: pause.fromDate, untilDate: pause.untilDate }, adminId)
     },
-    async resume(subscriptionId, fromDate) {
+    async resume(subscriptionId, fromDate, onlyDate = false) {
       activeRow(subscriptionId)
-      const pause = pauses.filter(item => item.subscriptionId === subscriptionId && (item.untilDate === null || item.untilDate >= fromDate)).sort((a, b) => a.fromDate.localeCompare(b.fromDate))[0]
+      const pause = pauses.filter(item => item.subscriptionId === subscriptionId && (item.untilDate === null || item.untilDate >= fromDate) && (!onlyDate || item.fromDate <= fromDate)).sort((a, b) => a.fromDate.localeCompare(b.fromDate))[0]
       if (!pause) return false
+      if (onlyDate && (pause.untilDate === null || pause.untilDate > fromDate)) pauses.push({ ...pause, id: randomUUID(), fromDate: new Date(Date.parse(fromDate + 'T00:00:00Z') + 86_400_000).toISOString().slice(0, 10) })
       if (pause.fromDate >= fromDate) pauses.splice(pauses.indexOf(pause), 1)
       else pause.untilDate = new Date(Date.parse(`${fromDate}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
       act(subscriptionId, 'resumed', { fromDate })

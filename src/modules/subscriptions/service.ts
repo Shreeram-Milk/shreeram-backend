@@ -56,7 +56,7 @@ export type ViewLine = { id: string; slotId: string; slotName: string; startTime
 export type SubscriptionView = {
   id: string; number: string; kind: 'subscription' | 'trial'; status: 'active' | 'paused' | 'completed' | 'cancelled'
   productId: string; variantId: string; productName: string; productNameGu: string; variantName: string; unitPricePaise: number
-  planName: string; scheduleType: ScheduleType; weekdays: number[]; deliveriesPerLine: number; startDate: string; endDate: string | null
+  selectedDates?: string[]; planName: string; scheduleType: ScheduleType; weekdays: number[]; deliveriesPerLine: number; startDate: string; endDate: string | null
   address: SubscriptionRecord['address']; paymentMethod: 'credit' | 'online'; totalPaise: number
   /** The offer it started with: its name ('' when none), the money it took off, and the free gift sent with the first delivery. */
   offerTitle: string; offerTitleGu: string; discountPaise: number
@@ -72,7 +72,7 @@ export type AdminSubscriptionView = SubscriptionView & {
 }
 export type SubscriptionQuote = {
   kind: 'subscription' | 'trial'; productName: string; productNameGu: string; variantName: string; unitPricePaise: number
-  planName: string; scheduleType: ScheduleType; weekdays: number[]; deliveriesPerLine: number; startDate: string; earliestStartDate: string; endDate: string
+  selectedDates?: string[]; planName: string; scheduleType: ScheduleType; weekdays: number[]; deliveriesPerLine: number; startDate: string; earliestStartDate: string; endDate: string
   lines: Array<{ slotId: string; slotName: string; startTime: string; endTime: string; quantity: number; linePaise: number; endDate: string }>
   /** The price before any offer, the money the offer takes off, and what is paid (`totalPaise`). */
   subtotalPaise: number; discountPaise: number; totalPaise: number; paymentMethod: 'credit' | 'online'
@@ -213,6 +213,15 @@ export function createSubscriptionService({ repository, orders, addresses, deliv
     if (!plans.purchaseMethods.includes(input.kind)) throw new AppError(409, input.kind === 'trial' ? 'TRIAL_NOT_OFFERED' : 'SUBSCRIPTION_NOT_OFFERED', `This product cannot be bought as a ${input.kind}.`)
     if (variant.deliveryMethod !== 'local_delivery') throw new AppError(409, 'SUBSCRIPTION_NEEDS_OWN_DELIVERY', 'Subscriptions and trials are for products we deliver ourselves.')
 
+    const selectedDates = input.selectedDates ? [...input.selectedDates].sort() : undefined
+    const initialSkipDates: string[] = []
+    if (selectedDates) {
+      const last = selectedDates.at(-1)!
+      if (daysBetween(input.startDate, last) >= 365) throw new AppError(409, 'LENGTH_TOO_LONG', 'Choose dates within one year.')
+      const selected = new Set(selectedDates)
+      for (let date = input.startDate; date <= last; date = addDays(date, 1)) if (!selected.has(date)) initialSkipDates.push(date)
+    }
+    const initialSkipped = new Set(initialSkipDates)
     let scheduleType: ScheduleType = 'daily'
     let weekdays: number[] = []
     let deliveriesPerLine: number
@@ -223,9 +232,11 @@ export function createSubscriptionService({ repository, orders, addresses, deliv
       const rule = plans.rules.find(item => item.id === input.ruleId)
       if (!rule) throw new AppError(409, 'RULE_NOT_OFFERED', 'That schedule is not offered for this product.')
       scheduleType = rule.systemType
-      weekdays = rule.systemType === 'custom_weekdays' ? [...new Set(input.weekdays)].sort() : []
+      if (selectedDates && rule.systemType !== 'custom_weekdays') throw new AppError(400, 'CUSTOM_DATES_NOT_ALLOWED', 'Individual dates are only for a custom plan.')
+      weekdays = rule.systemType === 'custom_weekdays' ? selectedDates ? [1, 2, 3, 4, 5, 6, 7] : [...new Set(input.weekdays)].sort() : []
       if (scheduleType === 'custom_weekdays' && weekdays.length === 0) throw new AppError(400, 'WEEKDAYS_REQUIRED', 'Choose at least one weekday.')
-      if (input.endDate) {
+      if (selectedDates) deliveriesPerLine = selectedDates.length
+      else if (input.endDate) {
         // The customer picked the last day on a calendar: the deliveries are the schedule's days from the start up to that day.
         const counted = deliveriesUpTo({ type: scheduleType, weekdays, startDate: input.startDate }, input.endDate)
         if (counted.count < 1) throw new AppError(409, 'LENGTH_TOO_SHORT', `Choose a last day on or after ${input.startDate}.`, { minDays: rule.minDays })
@@ -235,7 +246,7 @@ export function createSubscriptionService({ repository, orders, addresses, deliv
         deliveriesPerLine = input.deliveries
       }
       // The plan must run at least `minDays` and at most `maxDays`, from its first to its last delivery day.
-      const lastDay = planLine({ schedule: { type: scheduleType, weekdays, startDate: input.startDate }, count: deliveriesPerLine, skipped: new Set(), pauses: [] }).dates.at(-1) ?? input.startDate
+      const lastDay = planLine({ schedule: { type: scheduleType, weekdays, startDate: input.startDate }, count: deliveriesPerLine, skipped: initialSkipped, pauses: [] }).dates.at(-1) ?? input.startDate
       const span = daysBetween(input.startDate, lastDay) + 1
       if (span < rule.minDays) throw new AppError(409, 'LENGTH_TOO_SHORT', `A subscription must run at least ${rule.minDays} days.`, { minDays: rule.minDays, days: span })
       if (span > rule.maxDays) throw new AppError(409, 'LENGTH_TOO_LONG', `A subscription can run at most ${rule.maxDays} days.`, { maxDays: rule.maxDays, days: span })
@@ -266,7 +277,7 @@ export function createSubscriptionService({ repository, orders, addresses, deliv
     const onCredit = money.customerType === 'credit' && !plans.excludedFromCredit
     const schedule = { type: scheduleType, weekdays, startDate: input.startDate }
     const lines = chosen.map(({ slot, quantity }) => {
-      const plan = planLine({ schedule, count: deliveriesPerLine, skipped: new Set(), pauses: [] })
+      const plan = planLine({ schedule, count: deliveriesPerLine, skipped: initialSkipped, pauses: [] })
       return { slotId: slot.slotId, slotName: slot.name, startTime: slot.startTime, endTime: slot.endTime, quantity, linePaise: variant.pricePaise * quantity * deliveriesPerLine, endDate: plan.dates.at(-1) ?? input.startDate }
     }).sort((a, b) => a.startTime.localeCompare(b.startTime))
     const subtotalPaise = subscriptionTotalPaise(variant.pricePaise, deliveriesPerLine, lines.map(line => line.quantity))
@@ -307,12 +318,12 @@ export function createSubscriptionService({ repository, orders, addresses, deliv
     const totalPaise = subtotalPaise - discountPaise
     const quote: SubscriptionQuote = {
       kind: input.kind, productName: variant.productName, productNameGu: variant.productNameGu, variantName: variant.variantName, unitPricePaise: variant.pricePaise,
-      planName, scheduleType, weekdays, deliveriesPerLine, startDate: input.startDate, earliestStartDate, endDate: lines.map(line => line.endDate).sort().at(-1) as string,
+      ...(selectedDates ? { selectedDates } : {}), planName, scheduleType, weekdays, deliveriesPerLine, startDate: input.startDate, earliestStartDate, endDate: lines.map(line => line.endDate).sort().at(-1) as string,
       lines, subtotalPaise, discountPaise, totalPaise, offer: offerInfo, offerProblem, paymentMethod: onCredit ? 'credit' : 'online', paymentNote: money.customerType === 'credit' && !onCredit ? 'excluded_product' : null,
       credit: onCredit ? { limitPaise: money.creditLimitPaise, owedPaise: money.owedPaise, remainingPaise: Math.max(0, money.creditLimitPaise - money.owedPaise) } : null,
     }
     const draft: SubscriptionDraft = {
-      customerId, kind: input.kind, productId: variant.productId, variantId: variant.variantId, productName: variant.productName, productNameGu: variant.productNameGu, variantName: variant.variantName,
+      initialSkipDates, customerId, kind: input.kind, productId: variant.productId, variantId: variant.variantId, productName: variant.productName, productNameGu: variant.productNameGu, variantName: variant.variantName,
       unitPricePaise: variant.pricePaise, includeInProductionPlanning: variant.includeInProductionPlanning, productionUnit: variant.productionUnit, productionQuantity: variant.productionQuantity,
       ruleId, trialPlanId, planName, scheduleType, weekdays, deliveriesPerLine, startDate: input.startDate,
       address: {
@@ -490,8 +501,20 @@ export function createSubscriptionService({ repository, orders, addresses, deliv
     if (record.status !== 'active') throw new AppError(409, 'SUBSCRIPTION_NOT_ACTIVE', 'This subscription is not active.')
     const earliest = await firstChangeableDate(record)
     if (input.fromDate < earliest) throw new AppError(409, 'RESUME_TOO_EARLY', 'Deliveries can restart on that date at the earliest.', { earliestDate: earliest })
-    if (!(await repository.resume(record.id, input.fromDate))) throw new AppError(409, 'NOT_PAUSED', 'This subscription is not paused then.')
-    await log(actor, 'subscription_resumed', { subscriptionId: record.id, fromDate: input.fromDate })
+    if (!(await repository.resume(record.id, input.fromDate, input.onlyDate))) throw new AppError(409, 'NOT_PAUSED', 'This subscription is not paused then.')
+    // Bringing a delivery earlier can leave an already-generated replacement at the old end.
+    // Cancel only that displaced order, then remove its cancellation skip: it is no longer owed.
+    const after = await anyRecord(record.id)
+    const plans = plansOf(after)
+    const rules = await rulesFor(after)
+    for (const order of after.deliveries) {
+      if (order.status !== 'placed' || plans.get(order.lineId)?.dates.includes(order.date)) continue
+      const line = after.lines.find(item => item.id === order.lineId)
+      if (!line || locked(rules, line, order.date)) continue
+      await orders.changeStatus(order.orderId, 'cancelled', { actor: 'customerId' in actor ? { customer: true } : { adminId: actor.adminId }, note: 'Delivery moved by resuming subscription', reason: 'Subscription resumed', ownedBy: 'customerId' in actor ? actor.customerId : undefined }, now())
+      await repository.clearSkips(record.id, [{ lineId: order.lineId, date: order.date }])
+    }
+    await log(actor, 'subscription_resumed', { subscriptionId: record.id, fromDate: input.fromDate, ...(input.onlyDate ? { onlyDate: true } : {}) })
     await syncOne(record.id)
   }
 

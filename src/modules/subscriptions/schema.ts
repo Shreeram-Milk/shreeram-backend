@@ -22,6 +22,7 @@ export const subscriptionDraftSchema = z.object({
   deliveries: z.number().int().min(1).max(365).optional(),
   /** A subscription: or, instead of a number, the last day the customer picked on the calendar. The server counts the deliveries. */
   endDate: isoDate.optional(),
+  selectedDates: z.array(isoDate.refine(value => { const date = new Date(value + 'T00:00:00Z'); return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value }, 'Choose a valid calendar date.')).min(1).max(365).optional(),
   /** A trial: one of the product's trial plans (its number of days, delivered daily). */
   trialPlanId: z.uuid().optional(),
   /** "Chosen weekdays" rules: 1 = Monday ... 7 = Sunday. Ignored for other rules. */
@@ -32,9 +33,13 @@ export const subscriptionDraftSchema = z.object({
   /** A code the customer typed. Without one, the best automatic offer (if any) applies. */
   offerCode: z.string().trim().max(40).optional(),
 }).superRefine((value, context) => {
-  if (value.kind === 'subscription' && (!value.ruleId || (!value.deliveries && !value.endDate))) context.addIssue({ code: 'custom', path: ['ruleId'], message: 'Choose a schedule and a length.' })
+  if (value.kind === 'subscription' && (!value.ruleId || (!value.deliveries && !value.endDate && !value.selectedDates))) context.addIssue({ code: 'custom', path: ['ruleId'], message: 'Choose a schedule and a length.' })
   if (value.kind === 'subscription' && value.deliveries && value.endDate) context.addIssue({ code: 'custom', path: ['endDate'], message: 'Choose a number of deliveries or a last day, not both.' })
   if (value.kind === 'trial' && !value.trialPlanId) context.addIssue({ code: 'custom', path: ['trialPlanId'], message: 'Choose a trial pack.' })
+  if (value.selectedDates) {
+    const dates = [...new Set(value.selectedDates)].sort()
+    if (value.kind !== 'subscription' || value.deliveries || dates.length !== value.selectedDates.length || dates[0] !== value.startDate || (value.endDate && dates.at(-1) !== value.endDate)) context.addIssue({ code: 'custom', path: ['selectedDates'], message: 'Choose unique delivery dates matching the first and last day, without a delivery count.' })
+  }
   const slots = value.lines.map(line => line.slotId)
   if (new Set(slots).size !== slots.length) context.addIssue({ code: 'custom', path: ['lines'], message: 'Each delivery window can be chosen once.' })
 })
@@ -58,7 +63,7 @@ export type SkipInput = z.infer<typeof skipSchema>
 export const pauseSchema = z.object({ fromDate: isoDate, untilDate: isoDate.nullable().default(null) }).refine(value => value.untilDate === null || value.untilDate >= value.fromDate, { path: ['untilDate'], message: 'The end date must be on or after the start date.' })
 export type PauseInput = z.infer<typeof pauseSchema>
 
-export const resumeSchema = z.object({ fromDate: isoDate })
+export const resumeSchema = z.object({ fromDate: isoDate, onlyDate: z.boolean().optional() })
 export type ResumeInput = z.infer<typeof resumeSchema>
 
 export const cancelSubscriptionSchema = z.object({ reason: z.string().trim().max(300).default('') })
