@@ -514,7 +514,7 @@ describe('individual custom dates and restoring paused dates', () => {
     const noPause = await request(api.app).post(`/customer/subscriptions/${id}/resume`).set(bearer(token)).send({ fromDate: '2026-10-12', onlyDate: true })
     expect(noPause.body.error.code).toBe('NOT_PAUSED')
   })
-  it('supports separate paused days and removes a generated replacement when that day is restored', async () => {
+  it('supports separate paused days and keeps the other pause when one is restored', async () => {
     const api = await createTestApi()
     const s = await subscribableShop(api)
     const { token, addressId } = await creditCustomer(api, 100_000)
@@ -530,4 +530,21 @@ describe('individual custom dates and restoring paused dates', () => {
     await adminSend(api, s.cookie, 'post', '/admin/subscriptions/run', {})
     expect(api.orders.orders.filter(order => order.status !== 'cancelled').map(order => order.deliveryDate).sort()).toEqual(['2026-10-11', '2026-10-12', '2026-10-14'])
   })
+})
+
+
+it('cancels a generated tail replacement when restoring an earlier date, keeping exactly the paid delivery count', async () => {
+  const api = await createTestApi()
+  const s = await subscribableShop(api)
+  const { token, addressId } = await creditCustomer(api, 100_000)
+  const id = (await subscribe(api, token, draft(s, addressId))).body.subscription.id as string
+  await request(api.app).post(`/customer/subscriptions/${id}/pause`).set(bearer(token)).send({ fromDate: '2026-10-12', untilDate: '2026-10-12' })
+  api.clock.set('2026-10-11T06:00:00.000Z')
+  await adminSend(api, s.cookie, 'post', '/admin/subscriptions/run', {})
+  expect(api.orders.orders.some(order => order.deliveryDate === '2026-10-14' && order.status === 'placed')).toBe(true)
+  const restored = await request(api.app).post(`/customer/subscriptions/${id}/resume`).set(bearer(token)).send({ fromDate: '2026-10-12', onlyDate: true })
+  expect(restored.status).toBe(200)
+  expect(api.orders.orders.filter(order => order.status !== 'cancelled').map(order => order.deliveryDate).sort()).toEqual(['2026-10-11', '2026-10-12', '2026-10-13'])
+  expect(api.orders.orders.find(order => order.deliveryDate === '2026-10-14')?.status).toBe('cancelled')
+  expect(api.orders.skips).toHaveLength(0)
 })
