@@ -1,4 +1,5 @@
 import type { AddressDeliveryDetails } from '../customer-addresses/delivery-details.js'
+import type { DeliveryRouting } from '../delivery-routing/schema.js'
 import type { AddressGrouping } from '../delivery-places/schema.js'
 import { isFinal, type PlanWarning, type SlotClosing } from './rules.js'
 
@@ -7,6 +8,8 @@ export type RiderItem = { productId: string; variantId: string; productName: str
 /** One house to visit, as the database gave it. */
 export type RiderStopRow = AddressGrouping & AddressDeliveryDetails & {
   deliveryPlaceGroupId?: string | null; deliveryPlaceGroupName?: string
+  deliveryPlaceStatus?: 'pending' | 'approved' | 'merged'
+  deliveryRouting?: DeliveryRouting
   orderId: string; orderNumber: string; recipientName: string; recipientPhone: string
   addressLine1: string; addressLine2: string; landmark: string; city: string; pinCode: string; doorstepNote: string
   kind: 'one_time' | 'subscription' | 'trial'; items: RiderItem[]
@@ -26,6 +29,7 @@ export type RiderSheet = {
   /** True when the window had more open orders than one sheet holds; the sheet then lists only the first ones. */
   truncated: boolean
   warnings: PlanWarning[]
+  routingStatus?: 'processing' | 'ready' | 'partial' | 'unavailable'
 }
 
 /** The most houses one sheet lists. A delivery window far beyond this is not expected; the sheet says so when it happens. */

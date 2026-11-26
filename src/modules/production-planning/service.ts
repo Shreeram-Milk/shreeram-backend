@@ -15,6 +15,7 @@ type Dependencies = {
   horizonDays?: number
   /** When the subscription delivery job last finished a pass. Left out, the plan does not check it. */
   jobStatus?: () => JobStatus
+  organiseDeliveries?: (sheet: RiderSheet) => Promise<RiderSheet>
 }
 
 /** The warnings that apply to a plan for `date`, read at `now`. Pure, so it is easy to test. */
@@ -35,7 +36,7 @@ export function planWarnings(date: string, now: Date, horizonDays: number, job: 
   return warnings
 }
 
-export function createProductionPlanService({ repository, now = () => new Date(), horizonDays = 3, jobStatus }: Dependencies) {
+export function createProductionPlanService({ repository, now = () => new Date(), horizonDays = 3, jobStatus, organiseDeliveries }: Dependencies) {
   return {
     /** How much to make for a delivery day, per delivery window. Fresh every time: it changes as orders arrive. */
     async planFor(date: string): Promise<ProductionPlan> {
@@ -50,7 +51,8 @@ export function createProductionPlanService({ repository, now = () => new Date()
       const { slot, stops, closing, truncated } = await repository.riderStopsFor(date, slotId)
       if (!slot) throw new AppError(404, 'SLOT_NOT_FOUND', 'That delivery window does not exist.')
       const instant = now()
-      return buildRiderSheet({ date, slot, stops, closing, truncated, warnings: planWarnings(date, instant, horizonDays, jobStatus?.()), now: instant })
+      const sheet = buildRiderSheet({ date, slot, stops, closing, truncated, warnings: planWarnings(date, instant, horizonDays, jobStatus?.()), now: instant })
+      return organiseDeliveries ? organiseDeliveries(sheet) : sheet
     },
   }
 }

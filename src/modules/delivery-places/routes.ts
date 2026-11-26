@@ -19,8 +19,9 @@ import {
   type PlaceList,
   type PlaceUpdate,
 } from './schema.js'
+import type { ExternalDirectory } from './external-directory.js'
 import type { DeliveryPlaceRepository } from './repository.js'
-export function createCustomerDeliveryPlaceRouter({ auth, places }: { auth: CustomerAuthService; places: DeliveryPlaceRepository }) {
+export function createCustomerDeliveryPlaceRouter({ auth, places, external }: { auth: CustomerAuthService; places: DeliveryPlaceRepository; external?: ExternalDirectory }) {
   const router = Router()
   router.use(requireCustomer(auth))
   router.use((_req, res, next) => {
@@ -28,7 +29,14 @@ export function createCustomerDeliveryPlaceRouter({ auth, places }: { auth: Cust
     next()
   })
   router.get('/', validate('query', placeSearchSchema), async (req, res) => {
-    res.json({ places: await places.search((req.customer as { id: string }).id, req.query as unknown as PlaceSearch) })
+    const query = req.query as unknown as PlaceSearch
+    const [saved, directory] = await Promise.all([
+      places.search((req.customer as { id: string }).id, query),
+      external && query.external === "1" ? external(query) : Promise.resolve(null),
+    ])
+    const names = new Set(saved.map(place => JSON.stringify([place.name,place.locality].map(value => value.normalize('NFC').trim().toLocaleLowerCase('en-IN')))))
+    const suggestions = directory?.places.filter(place => !names.has(JSON.stringify([place.name,place.locality].map(value => value.normalize('NFC').trim().toLocaleLowerCase('en-IN'))))) ?? []
+    res.json({ places: [...saved, ...suggestions].slice(0, 20), directoryStatus: directory?.status ?? 'not-configured' })
   })
   return router
 }

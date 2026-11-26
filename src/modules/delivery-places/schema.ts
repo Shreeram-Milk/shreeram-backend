@@ -7,6 +7,7 @@ export const addressGroupingSchema = z.object({
 })
 export type AddressGrouping = z.infer<typeof addressGroupingSchema>
 export const placeSearchSchema = z.object({
+  external: z.literal("1").optional(),
   pinCode: z.string().regex(/^[1-9][0-9]{5}$/),
   kind: z.enum(['society', 'locality']),
   search: z.string().trim().max(100).default(''),

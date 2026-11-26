@@ -13,12 +13,13 @@ function setup() {
   const auth = { authenticate: vi.fn(async (token: string) => token === 'valid' ? { id: 'owner', email: 'owner@example.test' } : null) } as unknown as AuthService
   const customerAuth = { authenticate: vi.fn(async (token: string) => token === 'valid' ? { id: 'signed-in-customer' } : null) } as unknown as CustomerAuthService
   const places = { search: vi.fn(async () => []), list: vi.fn(async () => ({ rows: [], total: 0 })), create: vi.fn(), update: vi.fn(), merge: vi.fn(), assign: vi.fn() } satisfies DeliveryPlaceRepository
+  const external = vi.fn(async () => ({ places: [], status: "ready" as const }))
   const audit = vi.fn(async () => {})
   const app = createApp({ env: { NODE_ENV: 'test', LOG_LEVEL: 'silent', CORS_ORIGINS: [origin], RATE_LIMIT_PER_MINUTE: 1000 }, routes(app) {
     app.use('/admin/delivery-places', createAdminDeliveryPlaceRouter({ auth, places, audit, allowedOrigins: [origin] }))
-    app.use('/customer/delivery-places', createCustomerDeliveryPlaceRouter({ auth: customerAuth, places }))
+    app.use('/customer/delivery-places', createCustomerDeliveryPlaceRouter({ auth: customerAuth, places, external }))
   } })
-  return { app, places, audit }
+  return { app, places, audit, external }
 }
 describe('delivery directory authorization boundaries', () => {
   it('rejects unauthenticated directory reads without reaching persistence', async () => {
@@ -54,4 +55,16 @@ describe('delivery directory authorization boundaries', () => {
     expect(places.merge).not.toHaveBeenCalled()
     expect(audit).not.toHaveBeenCalled()
   })
+})
+
+
+it('external suggestions are opt-in by the compatible app version, and require authentication', async () => {
+  const { app, external } = setup()
+  await request(app).get('/customer/delivery-places?pinCode=382007&kind=society&search=Shree').set('Authorization', 'Bearer valid')
+  expect(external).not.toHaveBeenCalled()
+  expect((await request(app).get('/customer/delivery-places?pinCode=382007&kind=society&search=Shree&external=1')).status).toBe(401)
+  expect(external).not.toHaveBeenCalled()
+  const result = await request(app).get('/customer/delivery-places?pinCode=382007&kind=society&search=Shree&external=1').set('Authorization', 'Bearer valid')
+  expect(result.body.directoryStatus).toBe('ready')
+  expect(external).toHaveBeenCalledWith({ pinCode: '382007', kind: 'society', search: 'Shree', external: '1' })
 })

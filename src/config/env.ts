@@ -44,8 +44,10 @@ const schema = z.object({
   DB_TLS_SERVERNAME: z.string().optional().transform(value => value || undefined),
   /** Optional customer-approved address extraction. Disabled until Cloudflare and the privacy disclosure are configured. */
   ADDRESS_AI_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  DELIVERY_AI_CLUSTERING_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   CLOUDFLARE_ACCOUNT_ID: z.string().optional().transform(value => value || undefined).refine(value => !value || /^[a-f0-9]{32}$/i.test(value), 'must be a 32-character Cloudflare account id.'),
   CLOUDFLARE_API_TOKEN: z.string().optional().transform(value => value || undefined),
+  GEOAPIFY_API_KEY: z.string().optional().transform(value => value || undefined),
   /**
    * PhonePe (online payments). Leave all empty in development to use the built-in test payment, which never moves money and is
    * refused in production. The client id, secret and version come from the PhonePe Business Dashboard (Developer Settings);
@@ -65,9 +67,9 @@ const schema = z.object({
   PHONEPE_WEBHOOK_USERNAME: z.string().optional().transform(value => value || undefined),
   PHONEPE_WEBHOOK_PASSWORD: z.string().optional().transform(value => value || undefined),
 }).superRefine((value, context) => {
-  if (value.ADDRESS_AI_ENABLED) {
+  if (value.ADDRESS_AI_ENABLED || value.DELIVERY_AI_CLUSTERING_ENABLED) {
     for (const key of ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'] as const) {
-      if (!value[key]) context.addIssue({ code: 'custom', path: [key], message: 'is required when ADDRESS_AI_ENABLED=true.' })
+      if (!value[key]) context.addIssue({ code: 'custom', path: [key], message: 'is required when address AI or delivery AI clustering is enabled.' })
     }
   }
   for (const origin of value.CORS_ORIGINS) {

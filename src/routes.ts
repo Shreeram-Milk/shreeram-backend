@@ -1,5 +1,10 @@
+import { createGeoapifyDirectory } from './modules/delivery-places/external-directory.js'
+import { createDirectoryCache } from './modules/delivery-places/directory-cache.js'
 import { createAddressRefinementRouter } from './modules/address-refinement/routes.js'
 import { createCloudflareAddressProvider } from './modules/address-refinement/provider.js'
+import { createRoutingProvider } from './modules/delivery-routing/provider.js'
+import { createRoutingCache } from './modules/delivery-routing/repository.js'
+import { createDeliveryRouting } from './modules/delivery-routing/service.js'
 import { createDeliveryPlaceRepository } from './modules/delivery-places/repository.js'
 import { createAdminAddressGroupingRouter, createAdminDeliveryPlaceRouter, createCustomerDeliveryPlaceRouter } from './modules/delivery-places/routes.js'
 import type { Express } from 'express'
@@ -116,7 +121,7 @@ import { createRiderRepository } from './modules/rider/repository.js'
 import { createRiderRouter } from './modules/rider/routes.js'
 import { createRiderService } from './modules/rider/service.js'
 
-type Dependencies = { env: Pick<Env, 'NODE_ENV' | 'CORS_ORIGINS' | 'AUTH_SECRET' | 'MAIL_MODE' | 'SMTP_HOST' | 'SMTP_PORT' | 'SMTP_USER' | 'SMTP_PASS' | 'MAIL_FROM' | 'AWS_REGION' | 'S3_MEDIA_BUCKET' | 'PHONEPE_ENV' | 'PHONEPE_CLIENT_ID' | 'PHONEPE_CLIENT_SECRET' | 'PHONEPE_CLIENT_VERSION' | 'PHONEPE_MERCHANT_ID' | 'PHONEPE_WEBHOOK_USERNAME' | 'PHONEPE_WEBHOOK_PASSWORD' | 'PUSH_MODE' | 'FIREBASE_SERVICE_ACCOUNT_FILE' | 'FIREBASE_SERVICE_ACCOUNT_JSON' | 'REVIEW_ACCOUNT_EMAIL' | 'REVIEW_ACCOUNT_CODE' | 'GOOGLE_WEB_CLIENT_ID' | 'ADDRESS_AI_ENABLED' | 'CLOUDFLARE_ACCOUNT_ID' | 'CLOUDFLARE_API_TOKEN'>; database: Database; sender?: CodeSender; customerSender?: CustomerCodeSender; storage?: ObjectStorage; pushSender?: PushSender }
+type Dependencies = { env: Pick<Env, 'NODE_ENV' | 'CORS_ORIGINS' | 'AUTH_SECRET' | 'MAIL_MODE' | 'SMTP_HOST' | 'SMTP_PORT' | 'SMTP_USER' | 'SMTP_PASS' | 'MAIL_FROM' | 'AWS_REGION' | 'S3_MEDIA_BUCKET' | 'PHONEPE_ENV' | 'PHONEPE_CLIENT_ID' | 'PHONEPE_CLIENT_SECRET' | 'PHONEPE_CLIENT_VERSION' | 'PHONEPE_MERCHANT_ID' | 'PHONEPE_WEBHOOK_USERNAME' | 'PHONEPE_WEBHOOK_PASSWORD' | 'PUSH_MODE' | 'FIREBASE_SERVICE_ACCOUNT_FILE' | 'FIREBASE_SERVICE_ACCOUNT_JSON' | 'REVIEW_ACCOUNT_EMAIL' | 'REVIEW_ACCOUNT_CODE' | 'GOOGLE_WEB_CLIENT_ID' | 'ADDRESS_AI_ENABLED' | 'DELIVERY_AI_CLUSTERING_ENABLED' | 'CLOUDFLARE_ACCOUNT_ID' | 'CLOUDFLARE_API_TOKEN' | 'GEOAPIFY_API_KEY'>; database: Database; sender?: CodeSender; customerSender?: CustomerCodeSender; storage?: ObjectStorage; pushSender?: PushSender }
 
 /**
  * Emails the customer's sign-in code through the same SMTP settings as the admin login; otherwise prints it in the backend window
@@ -221,7 +226,9 @@ export function createRoutes({ env, database, sender, customerSender, storage, p
   const credit = createCreditService({ repository: createCreditRepository(database), audit, payments, notifier })
   const adjustments = createAdjustmentService({ repository: createAdjustmentRepository(database), audit, notifier })
   const wallet = createWalletService({ repository: createWalletRepository(database), payments, audit, notifier })
-  const productionPlans = createProductionPlanService({ repository: createProductionPlanRepository(database), horizonDays: HORIZON_DAYS, jobStatus: () => subscriptions.jobStatus() })
+  const organiseDeliveries = env.DELIVERY_AI_CLUSTERING_ENABLED && env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_API_TOKEN
+    ? createDeliveryRouting({ cache: createRoutingCache(database), provider: createRoutingProvider({ accountId: env.CLOUDFLARE_ACCOUNT_ID, token: env.CLOUDFLARE_API_TOKEN }) }) : undefined
+  const productionPlans = createProductionPlanService({ repository: createProductionPlanRepository(database), horizonDays: HORIZON_DAYS, jobStatus: () => subscriptions.jobStatus(), organiseDeliveries })
   const addressRefinementProvider = env.ADDRESS_AI_ENABLED && env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_API_TOKEN
     ? createCloudflareAddressProvider({ accountId: env.CLOUDFLARE_ACCOUNT_ID, token: env.CLOUDFLARE_API_TOKEN }) : undefined
   const customerAddresses = createCustomerAddressService({ repository: createCustomerAddressRepository(database), delivery })
@@ -280,7 +287,7 @@ export function createRoutes({ env, database, sender, customerSender, storage, p
     const deliveryPlaces = createDeliveryPlaceRepository(database)
     app.use('/admin/customers', createAdminAddressGroupingRouter({ auth, places: deliveryPlaces, audit, allowedOrigins: env.CORS_ORIGINS }))
     app.use('/admin/delivery-places', createAdminDeliveryPlaceRouter({ auth, places: deliveryPlaces, audit, allowedOrigins: env.CORS_ORIGINS }))
-    app.use('/customer/delivery-places', createCustomerDeliveryPlaceRouter({ auth: customerAuth, places: deliveryPlaces }))
+    app.use('/customer/delivery-places', createCustomerDeliveryPlaceRouter({ auth: customerAuth, places: deliveryPlaces, external: env.GEOAPIFY_API_KEY ? createGeoapifyDirectory({ apiKey: env.GEOAPIFY_API_KEY, cache: createDirectoryCache(database) }) : undefined }))
     app.use('/admin/pin-directory', createAdminPinDirectoryRouter({ auth, directory: createPinDirectoryRepository(database), allowedOrigins: env.CORS_ORIGINS }))
     app.use('/admin/banners', createAdminBannerRouter({ auth, banners, allowedOrigins: env.CORS_ORIGINS }))
     app.use('/admin/offers', createAdminOfferRouter({ auth, offers, allowedOrigins: env.CORS_ORIGINS }))

@@ -32,7 +32,7 @@ export type PlannedSlot = {
   orderCount: number
 }
 /** Something staff must know before trusting the numbers. */
-export type PlanWarning = { code: 'SUBSCRIPTIONS_NOT_READY' | 'SUBSCRIPTION_JOB_STALE' | 'SUBSCRIPTION_JOB_FAILING'; message: string }
+export type PlanWarning = { code: 'SUBSCRIPTIONS_NOT_READY' | 'SUBSCRIPTION_JOB_STALE' | 'SUBSCRIPTION_JOB_FAILING' | 'ADDRESS_GROUPING_PROCESSING' | 'ADDRESS_GROUPING_UNAVAILABLE' | 'ADDRESS_GROUPING_REVIEW'; message: string }
 export type ProductionPlan = { date: string; slots: PlannedSlot[]; warnings: PlanWarning[] }
 
 /**
