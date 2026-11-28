@@ -127,4 +127,13 @@ describe('rider sheet and deliveries', () => {
     const { done } = await service.sheet(SLOT)
     expect(done).toEqual([expect.objectContaining({ orderNumber: 'SRM-9', status: 'delivered', pinCode: '380001' })])
   })
+
+  it('looks at yesterday or tomorrow when asked, and refuses days too far away', async () => {
+    const { service } = setup()
+    expect(await service.day()).toMatchObject({ date: '2026-10-10', today: '2026-10-10' })
+    expect(await service.day('2026-10-09')).toMatchObject({ date: '2026-10-09', today: '2026-10-10' })
+    expect((await service.sheet(SLOT, '2026-10-11')).sheet.date).toBe('2026-10-11')
+    await expect(service.day('2026-10-18')).rejects.toMatchObject({ status: 400, code: 'DATE_OUT_OF_RANGE' })
+    await expect(service.sheet(SLOT, '2026-08-01')).rejects.toMatchObject({ status: 400, code: 'DATE_OUT_OF_RANGE' })
+  })
 })

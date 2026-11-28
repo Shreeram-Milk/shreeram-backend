@@ -1,7 +1,7 @@
 import { AppError } from '../../http/errors.js'
 import { newToken, sha256 } from '../auth/crypto.js'
 import type { AuthService, RequestContext, SignedInAdmin } from '../auth/service.js'
-import { indiaClock } from '../delivery-brain/rules.js'
+import { addDays, indiaClock } from '../delivery-brain/rules.js'
 import type { Notifier } from '../notifications/notifier.js'
 import type { OrderService } from '../orders/service.js'
 import type { ProductionPlanService } from '../production-planning/service.js'
@@ -11,6 +11,9 @@ import type { RiderCheckInBody, RiderDeliveriesBody } from './schema.js'
 /** The rider app keeps the owner signed in on one phone for a month; signing out from the app ends it at once. */
 export const RIDER_SESSION_DAYS = 30
 const days = (count: number) => count * 24 * 60 * 60_000
+/** How far back and ahead the rider app may look. Past days show how they ended; coming days show what is booked so far. */
+export const RIDER_PAST_DAYS = 31
+export const RIDER_AHEAD_DAYS = 7
 
 type Dependencies = {
   repository: RiderRepository
@@ -30,6 +33,13 @@ type Actor = { adminId: string; ip: string | null }
  */
 export function createRiderService({ repository, auth, plans, orders, notifier, now = () => new Date() }: Dependencies) {
   const today = () => indiaClock(now()).date
+  /** The day asked for, or today. A day outside the allowed range is refused rather than silently replaced. */
+  const dayOf = (asked: string | undefined) => {
+    const current = today()
+    if (!asked) return current
+    if (asked < addDays(current, -RIDER_PAST_DAYS) || asked > addDays(current, RIDER_AHEAD_DAYS)) throw new AppError(400, 'DATE_OUT_OF_RANGE', `Choose a day from ${RIDER_PAST_DAYS} days ago to ${RIDER_AHEAD_DAYS} days ahead.`)
+    return asked
+  }
 
   return {
     startLogin: (email: string, password: string, context: RequestContext) => auth.startLogin(email, password, context),
@@ -55,18 +65,18 @@ export function createRiderService({ repository, auth, plans, orders, notifier, 
       if (token) await repository.revokeSession(sha256(token), now())
     },
 
-    /** Today's windows with their counts. */
-    async day() {
-      const date = today()
-      return { date, windows: await repository.windows(date) }
+    /** One day's windows with their counts (today unless another day is asked for). `today` lets the app know whether the day can still be worked on. */
+    async day(asked?: string) {
+      const date = dayOf(asked)
+      return { date, today: today(), windows: await repository.windows(date) }
     },
 
     /**
      * The houses still to visit in one window, the houses already finished (delivered or missed, kept so the rider can see how each
      * one ended), and which PIN codes are already checked in.
      */
-    async sheet(slotId: string) {
-      const date = today()
+    async sheet(slotId: string, asked?: string) {
+      const date = dayOf(asked)
       const [sheet, checkIns, done] = await Promise.all([plans.riderSheetFor(date, slotId), repository.checkIns(date, slotId), repository.closedStops(date, slotId)])
       return { sheet, checkIns, done }
     },

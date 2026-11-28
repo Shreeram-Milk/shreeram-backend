@@ -4,7 +4,7 @@ import { AppError } from '../../http/errors.js'
 import { createRateLimiter } from '../../http/rate-limit.js'
 import { validate } from '../../http/validate.js'
 import type { SignedInAdmin } from '../auth/service.js'
-import { riderCheckInBody, riderDeliveriesBody, riderLoginBody, riderSheetQuery, riderVerifyBody, type RiderCheckInBody, type RiderDeliveriesBody, type RiderSheetQuery } from './schema.js'
+import { riderCheckInBody, riderDayQuery, riderDeliveriesBody, riderLoginBody, riderSheetQuery, riderVerifyBody, type RiderCheckInBody, type RiderDayQuery, type RiderDeliveriesBody, type RiderSheetQuery } from './schema.js'
 import type { RiderService } from './service.js'
 
 declare module 'express-serve-static-core' {
@@ -58,9 +58,10 @@ export function createRiderRouter({ rider }: { rider: RiderService }): Router {
     await rider.logout(bearerToken(request))
     response.status(204).end()
   })
-  router.get('/today', async (_request: Request, response: Response) => { response.json(await rider.day()) })
+  router.get('/today', validate('query', riderDayQuery), async (request: Request, response: Response) => { response.json(await rider.day((request.query as unknown as RiderDayQuery).date)) })
   router.get('/sheet', validate('query', riderSheetQuery), async (request: Request, response: Response) => {
-    response.json(await rider.sheet((request.query as unknown as RiderSheetQuery).slotId))
+    const query = request.query as unknown as RiderSheetQuery
+    response.json(await rider.sheet(query.slotId, query.date))
   })
   router.post('/check-in', validate('body', riderCheckInBody), async (request: Request, response: Response) => {
     response.json(await rider.checkIn(request.body as RiderCheckInBody, actorOf(request)))
